@@ -7,17 +7,21 @@
 
 #include <array>
 #include <atomic>
+#include <vector>
 
 class DrumminatorProcessor : public juce::AudioProcessor,
                              public juce::ChangeBroadcaster
 {
 public:
+    static constexpr int kEqBands = 10;
+
     struct ChannelState
     {
         float level = 0.82f;
         float pan = 0.f;
         bool mute = false;
         bool solo = false;
+        float peakDb = -60.f;
         juce::String sampleName { "MuldjordKit" };
         bool customSample = false;
     };
@@ -35,7 +39,11 @@ public:
         float distMix = 0.35f;
         float punch = 0.46f;
         float room = 0.22f;
-        std::array<float, 7> eq { 0.18f, 0.08f, -0.06f, 0.04f, 0.12f, 0.16f, 0.10f };
+        std::array<float, kEqBands> eq { 0.16f, 0.20f, 0.10f, 0.04f, -0.06f, 0.02f, 0.12f, 0.18f, 0.10f, 0.06f };
+        std::array<float, kEqBands> eqPeakDb { -60.f, -60.f, -60.f, -60.f, -60.f, -60.f, -60.f, -60.f, -60.f, -60.f };
+        float limiterCeilingDb = -0.3f;
+        float limiterGrDb = 0.f;
+        bool limiterActive = false;
     };
 
     DrumminatorProcessor();
@@ -80,6 +88,9 @@ public:
     bool getPlaying() const { return playing.load(); }
     float getBpm() const { return bpm.load(); }
     double getPlayheadStep() const { return playhead.load(); }
+    drumminator::GridSnap getGridSnap() const { return gridSnap; }
+    drumminator::EditTool getEditTool() const { return editTool; }
+    bool canUndoPattern() const { return ! undoStack.empty(); }
 
     void setGenre (drumminator::Genre g);
     void setSection (drumminator::Section s);
@@ -100,11 +111,28 @@ public:
     void setBpm (float value);
     bool isStandalone() const;
 
+    void setGridSnap (drumminator::GridSnap snap);
+    void setEditTool (drumminator::EditTool tool);
+    void beginPatternEdit();
+    void drawHit (int laneIndex, int step, int velocity);
+    void eraseHit (int laneIndex, int step);
+    void setHitVelocity (int laneIndex, int step, int velocity);
+    void setStepVelocity (int step, int velocity);
+    void clearPattern();
+    void undoPattern();
+    void resetPattern();
+    int laneIndexForPiece (drumminator::Piece piece) const;
+
+    void applyPreviewMetering();
+    void setLimiterCeilingDb (float db);
+
     juce::File writeTempMidiFile (const juce::String& part) const;
 
 private:
     void rebuildPattern();
     void applyDefaultPans();
+    void applySnap();
+    drumminator::Lane* laneForIndex (int laneIndex);
 
     drumminator::Genre genre = drumminator::Genre::Metalcore;
     drumminator::Section section = drumminator::Section::Verse;
@@ -113,7 +141,10 @@ private:
     int fillChoice = 4;
     bool audienceView = false;
     int selectedPiece = static_cast<int> (drumminator::Piece::Snare);
+    drumminator::GridSnap gridSnap = drumminator::GridSnap::Sixteenth;
+    drumminator::EditTool editTool = drumminator::EditTool::Pencil;
     drumminator::Pattern pattern;
+    std::vector<drumminator::Pattern> undoStack;
     std::array<ChannelState, drumminator::kPieceCount> channels {};
     FxState fxState;
     std::atomic<bool> playing { false };

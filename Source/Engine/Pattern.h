@@ -41,6 +41,23 @@ enum class Turnaround : int
     Count
 };
 
+enum class GridSnap : int
+{
+    Sixteenth = 0,
+    Eighth,
+    SixteenthTriplet,
+    ThirtySecond,
+    Count
+};
+
+enum class EditTool : int
+{
+    Pencil = 0,
+    Erase,
+    Velocity,
+    Count
+};
+
 struct Hit
 {
     int step = 0;       // 16th-note index
@@ -70,6 +87,9 @@ struct Pattern
 const char* genreName (Genre genre);
 const char* sectionName (Section section);
 const char* turnaroundName (Turnaround turnaround);
+const char* gridSnapName (GridSnap snap);
+int stepsPerBarForSnap (GridSnap snap, int numerator, int denominator);
+void remapPatternSnap (Pattern& pattern, int newStepsPerBar);
 
 Pattern makePreviewPattern (Genre genre, Section section, int bars, Turnaround turnaround);
 

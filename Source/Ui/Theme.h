@@ -39,4 +39,36 @@ inline void drawPanel (juce::Graphics& g, juce::Rectangle<float> r, bool raised 
     g.drawLine (r.getX() + 6.f, r.getY() + 1.2f, r.getRight() - 6.f, r.getY() + 1.2f, 1.0f);
 }
 
+// 0 = healthy/dark, 1 = clipping at 0 dB. Glow begins as the peak approaches -1 dB.
+inline float hotLedAmount (float peakDb)
+{
+    if (peakDb <= -12.0f)
+        return 0.f;
+    if (peakDb >= 0.0f)
+        return 1.f;
+    if (peakDb < -1.0f)
+        return juce::jmap (peakDb, -12.0f, -1.0f, 0.08f, 0.72f);
+    return juce::jmap (peakDb, -1.0f, 0.0f, 0.72f, 1.0f);
+}
+
+inline void drawHotLed (juce::Graphics& g, juce::Rectangle<float> r, float peakDb)
+{
+    const float amount = hotLedAmount (peakDb);
+    g.setColour (juce::Colour (0xff2A1014));
+    g.fillEllipse (r);
+    g.setColour (gunmetal());
+    g.drawEllipse (r.reduced (0.4f), 1.0f);
+
+    if (amount <= 0.01f)
+        return;
+
+    const auto glow = crimsonHot().withAlpha (0.18f + amount * 0.55f);
+    g.setColour (glow);
+    g.fillEllipse (r.expanded (1.6f + amount * 2.4f));
+    g.setColour (crimson().interpolatedWith (crimsonHot(), amount).withAlpha (0.45f + amount * 0.55f));
+    g.fillEllipse (r.reduced (1.1f));
+    g.setColour (juce::Colours::white.withAlpha (0.12f + amount * 0.35f));
+    g.fillEllipse (r.reduced (r.getWidth() * 0.32f).translated (-0.4f, -0.5f));
+}
+
 } // namespace drumminator::theme

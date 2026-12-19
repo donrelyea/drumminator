@@ -68,9 +68,9 @@ void MixerStrip::paint (juce::Graphics& g)
     g.drawText ("MIXER", 12, 8, 80, 16, juce::Justification::centredLeft);
     g.setColour (drumminator::theme::textDim());
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
-    g.drawText (processor.getAudienceView() ? "Audience perspective  ·  stereo flipped"
-                                            : "Drummer perspective  ·  default L-to-R spread",
-                90, 8, 360, 16, juce::Justification::centredLeft);
+    g.drawText (processor.getAudienceView() ? "Audience perspective  |  stereo flipped"
+                                            : "Drummer perspective  |  default L-to-R spread",
+                90, 8, 420, 16, juce::Justification::centredLeft);
 
     auto area = getLocalBounds().reduced (8, 6);
     area.removeFromTop (22);
@@ -81,9 +81,13 @@ void MixerStrip::paint (juce::Graphics& g)
         auto col = juce::Rectangle<int> (area.getX() + i * w, area.getY(), w, area.getHeight());
         const auto& ch = processor.channel (i);
         const float pan = processor.getAudienceView() ? -ch.pan : ch.pan;
+        auto labelRow = col.removeFromTop (16);
+        drumminator::theme::drawHotLed (g, juce::Rectangle<float> ((float) labelRow.getRight() - 12.f,
+                                                                   (float) labelRow.getY() + 3.f, 8.f, 8.f),
+                                        ch.peakDb);
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-        g.drawText (drumminator::pieceInfo (i).shortName, col.removeFromTop (14), juce::Justification::centred);
+        g.drawText (drumminator::pieceInfo (i).shortName, labelRow.withTrimmedRight (12), juce::Justification::centred);
         g.setColour (drumminator::theme::textDim());
         g.setFont (juce::Font (juce::FontOptions (9.5f)));
         g.drawText (drumminator::panLabel (pan), col.getX(), col.getBottom() - 14, col.getWidth(), 12,
@@ -103,7 +107,7 @@ void MixerStrip::resized()
     for (int i = 0; i < channels.size(); ++i)
     {
         auto col = juce::Rectangle<int> (area.getX() + i * w, area.getY(), w, area.getHeight()).reduced (2, 0);
-        col.removeFromTop (14);
+        col.removeFromTop (16);
         col.removeFromBottom (14);
         auto buttons = col.removeFromBottom (20);
         channels[i]->mute.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1));

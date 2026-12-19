@@ -24,7 +24,7 @@ void DrumPads::refresh()
 {
     const auto& info = drumminator::pieceInfo (processor.getSelectedPiece());
     const auto& ch = processor.channel (processor.getSelectedPiece());
-    selectedLabel.setText (juce::String (info.name) + "  ·  " + ch.sampleName
+    selectedLabel.setText (juce::String (info.name) + "  |  " + ch.sampleName
                                + (ch.customSample ? "  (custom)" : "  (default kit)"),
                            juce::dontSendNotification);
     repaint();
@@ -57,7 +57,7 @@ void DrumPads::paint (juce::Graphics& g)
     drumminator::theme::drawPanel (g, getLocalBounds().toFloat());
     g.setColour (drumminator::theme::amber());
     g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    g.drawText ("DRUM PADS   ·   click to audition   ·   drop WAV / AIFF / FLAC to swap",
+    g.drawText ("DRUM PADS   |   click to audition   |   drop WAV / AIFF / FLAC to swap",
                 12, 8, getWidth() - 24, 16, juce::Justification::centredLeft);
 
     for (int i = 0; i < drumminator::kPieceCount; ++i)

@@ -50,6 +50,49 @@ const char* turnaroundName (Turnaround turnaround)
     return "Auto";
 }
 
+const char* gridSnapName (GridSnap snap)
+{
+    switch (snap)
+    {
+        case GridSnap::Sixteenth:         return "1/16";
+        case GridSnap::Eighth:            return "1/8";
+        case GridSnap::SixteenthTriplet:  return "1/16T";
+        case GridSnap::ThirtySecond:      return "1/32";
+        case GridSnap::Count:             break;
+    }
+    return "1/16";
+}
+
+int stepsPerBarForSnap (GridSnap snap, int numerator, int denominator)
+{
+    const int quarters = juce::jmax (1, numerator * 4 / juce::jmax (1, denominator));
+    switch (snap)
+    {
+        case GridSnap::Eighth:            return quarters * 2;
+        case GridSnap::SixteenthTriplet:  return quarters * 6;
+        case GridSnap::ThirtySecond:      return quarters * 8;
+        case GridSnap::Sixteenth:
+        case GridSnap::Count:
+        default:                          return quarters * 4;
+    }
+}
+
+void remapPatternSnap (Pattern& pattern, int newStepsPerBar)
+{
+    const int oldSteps = juce::jmax (1, pattern.stepsPerBar);
+    newStepsPerBar = juce::jmax (1, newStepsPerBar);
+    if (oldSteps == newStepsPerBar)
+        return;
+
+    for (auto& lane : pattern.lanes)
+    {
+        for (auto& hit : lane.hits)
+            hit.step = juce::jlimit (0, pattern.bars * newStepsPerBar - 1,
+                                     juce::roundToInt ((float) hit.step * (float) newStepsPerBar / (float) oldSteps));
+    }
+    pattern.stepsPerBar = newStepsPerBar;
+}
+
 namespace {
 
 void addHit (Lane& lane, int step, int velocity, bool ghost = false)

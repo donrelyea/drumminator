@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <algorithm>
+
 DrumminatorProcessor::DrumminatorProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
@@ -48,7 +50,15 @@ void DrumminatorProcessor::applyDefaultPans()
 void DrumminatorProcessor::rebuildPattern()
 {
     pattern = drumminator::makePreviewPattern (genre, section, bars, turnaround);
+    applySnap();
+    undoStack.clear();
     sendChangeMessage();
+}
+
+void DrumminatorProcessor::applySnap()
+{
+    const int steps = drumminator::stepsPerBarForSnap (gridSnap, pattern.numerator, pattern.denominator);
+    drumminator::remapPatternSnap (pattern, steps);
 }
 
 void DrumminatorProcessor::setGenre (drumminator::Genre g)
@@ -154,6 +164,155 @@ void DrumminatorProcessor::setBpm (float value)
 bool DrumminatorProcessor::isStandalone() const
 {
     return wrapperType == wrapperType_Standalone;
+}
+
+void DrumminatorProcessor::setGridSnap (drumminator::GridSnap snap)
+{
+    gridSnap = snap;
+    applySnap();
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::setEditTool (drumminator::EditTool tool)
+{
+    editTool = tool;
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::beginPatternEdit()
+{
+    undoStack.push_back (pattern);
+    if (undoStack.size() > 32)
+        undoStack.erase (undoStack.begin());
+}
+
+drumminator::Lane* DrumminatorProcessor::laneForIndex (int laneIndex)
+{
+    if (laneIndex < 0 || laneIndex >= (int) pattern.lanes.size())
+        return nullptr;
+    return &pattern.lanes[static_cast<size_t> (laneIndex)];
+}
+
+int DrumminatorProcessor::laneIndexForPiece (drumminator::Piece piece) const
+{
+    for (int i = 0; i < (int) pattern.lanes.size(); ++i)
+        if (pattern.lanes[static_cast<size_t> (i)].piece == piece)
+            return i;
+    return -1;
+}
+
+void DrumminatorProcessor::drawHit (int laneIndex, int step, int velocity)
+{
+    auto* lane = laneForIndex (laneIndex);
+    if (lane == nullptr)
+        return;
+    const int steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+    step = juce::jlimit (0, steps - 1, step);
+    velocity = juce::jlimit (1, 127, velocity);
+    for (auto& hit : lane->hits)
+    {
+        if (hit.step == step)
+        {
+            hit.velocity = velocity;
+            hit.ghost = velocity <= 45;
+            sendChangeMessage();
+            return;
+        }
+    }
+    lane->hits.push_back ({ step, velocity, velocity <= 45 });
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::eraseHit (int laneIndex, int step)
+{
+    auto* lane = laneForIndex (laneIndex);
+    if (lane == nullptr)
+        return;
+    lane->hits.erase (std::remove_if (lane->hits.begin(), lane->hits.end(),
+                                      [step] (const drumminator::Hit& h) { return h.step == step; }),
+                      lane->hits.end());
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::setHitVelocity (int laneIndex, int step, int velocity)
+{
+    auto* lane = laneForIndex (laneIndex);
+    if (lane == nullptr)
+        return;
+    velocity = juce::jlimit (1, 127, velocity);
+    for (auto& hit : lane->hits)
+    {
+        if (hit.step == step)
+        {
+            hit.velocity = velocity;
+            hit.ghost = velocity <= 45;
+            sendChangeMessage();
+            return;
+        }
+    }
+}
+
+void DrumminatorProcessor::setStepVelocity (int step, int velocity)
+{
+    velocity = juce::jlimit (1, 127, velocity);
+    bool changed = false;
+    for (auto& lane : pattern.lanes)
+    {
+        for (auto& hit : lane.hits)
+        {
+            if (hit.step == step)
+            {
+                hit.velocity = velocity;
+                hit.ghost = velocity <= 45;
+                changed = true;
+            }
+        }
+    }
+    if (changed)
+        sendChangeMessage();
+}
+
+void DrumminatorProcessor::clearPattern()
+{
+    beginPatternEdit();
+    for (auto& lane : pattern.lanes)
+        lane.hits.clear();
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::undoPattern()
+{
+    if (undoStack.empty())
+        return;
+    pattern = undoStack.back();
+    undoStack.pop_back();
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::resetPattern()
+{
+    beginPatternEdit();
+    pattern = drumminator::makePreviewPattern (genre, section, bars, turnaround);
+    applySnap();
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::applyPreviewMetering()
+{
+    for (auto& ch : channels)
+        ch.peakDb = -28.f;
+    channel (static_cast<int> (drumminator::Piece::Kick)).peakDb = -2.4f;
+    channel (static_cast<int> (drumminator::Piece::Snare)).peakDb = -1.2f;
+    fxState.eqPeakDb = { -22.f, -2.1f, -18.f, -24.f, -20.f, -16.f, -1.6f, -19.f, -23.f, -26.f };
+    fxState.limiterCeilingDb = -0.3f;
+    fxState.limiterGrDb = 1.8f;
+    fxState.limiterActive = true;
+}
+
+void DrumminatorProcessor::setLimiterCeilingDb (float db)
+{
+    fxState.limiterCeilingDb = juce::jlimit (-12.f, 0.f, db);
+    sendChangeMessage();
 }
 
 juce::File DrumminatorProcessor::writeTempMidiFile (const juce::String& part) const

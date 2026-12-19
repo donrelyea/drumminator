@@ -138,7 +138,7 @@ void DrumminatorEditor::refresh()
     bpmReadout.setText (processor.isStandalone() ? "BPM"
                                                  : "DAW " + juce::String (juce::roundToInt (processor.getBpm())) + " BPM",
                         juce::dontSendNotification);
-    status.setText ("Live kit  ·  GM map  ·  Reason drag-and-drop  ·  Drum samples provided by DrumGizmo.org",
+    status.setText ("Live kit  |  GM map  |  Reason drag-and-drop  |  Drum samples provided by DrumGizmo.org",
                     juce::dontSendNotification);
     if (grid) grid->refresh();
     if (pads) pads->refresh();
@@ -192,7 +192,7 @@ void DrumminatorEditor::resized()
 
     auto body = r.reduced (10, 8);
     status.setBounds (body.removeFromBottom (16));
-    fx->setBounds (body.removeFromBottom (168));
+    fx->setBounds (body.removeFromBottom (188));
     body.removeFromBottom (8);
     mixer->setBounds (body.removeFromBottom (168));
     body.removeFromBottom (8);

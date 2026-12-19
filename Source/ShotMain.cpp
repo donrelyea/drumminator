@@ -22,6 +22,10 @@ int main (int argc, char** argv)
     processor.setFillChoice (4);
     processor.setSelectedPiece (static_cast<int> (drumminator::Piece::Snare));
     processor.setAudienceView (false);
+    processor.setEditTool (drumminator::EditTool::Pencil);
+    processor.setGridSnap (drumminator::GridSnap::Sixteenth);
+    processor.applyPreviewMetering();
+    processor.setLimiterCeilingDb (-0.3f);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     editor->setSize (1520, 980);
