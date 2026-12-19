@@ -1,6 +1,7 @@
 #include "Engine/Pattern.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace drumminator {
 
@@ -63,6 +64,114 @@ const char* gridSnapName (GridSnap snap)
     return "1/16";
 }
 
+const char* fillStyleName (FillStyle style)
+{
+    switch (style)
+    {
+        case FillStyle::Auto:            return "Auto Fill";
+        case FillStyle::PeartCascade:    return "Peart Cascade";
+        case FillStyle::LinearBurst:     return "Linear Burst";
+        case FillStyle::DoubleKickRamp:  return "Double-Kick Ramp";
+        case FillStyle::TripletSweep:    return "Triplet Sweep";
+        case FillStyle::OctobanRun:      return "Octoban Run";
+        case FillStyle::Count:           break;
+    }
+    return "Auto Fill";
+}
+
+const char* presetName (Genre genre, Section section, int preset)
+{
+    preset = juce::jlimit (0, kPresetsPerSection - 1, preset);
+    static const char* metalcore[6][3] = {
+        { "Driving 8ths", "Syncopated Pocket", "Double-Kick Push" },
+        { "Anthem Hats", "China Chorus", "Ride Lift" },
+        { "Half-Time Crush", "Skip-Kick Pit", "Gong Stomp" },
+        { "Snare Ladder", "Tom Climb", "Hat Swell" },
+        { "Pickup Crash", "Cascade Cue", "Linear Handoff" },
+        { "Open Intro", "Ride Outro", "Splash Tag" }
+    };
+    static const char* deathcore[6][3] = {
+        { "Blast Lattice", "Gravity Blast", "Slam Pocket" },
+        { "Bomb Chorus", "China Wall", "Ride Skank" },
+        { "Slam Drop", "Half-Time Slam", "Kick Avalanche" },
+        { "Blast Build", "Snare Roll", "Tom Barrage" },
+        { "Pickup Blast", "Fill Handoff", "China Cut" },
+        { "Drone Intro", "Blast Outro", "Silence Tag" }
+    };
+    static const char* djent[6][3] = {
+        { "7/8 Chug", "Polymetric Pocket", "Kick Morse" },
+        { "Odd Chorus", "Ride ostinato", "China Answer" },
+        { "Half-Time Mesh", "Broken Floor", "Tom Morse" },
+        { "Odd Build", "Kick Ramp", "Snare Cascade" },
+        { "7/8 Handoff", "Linear Cue", "Bell Pickup" },
+        { "Clean Intro", "Ride Outro", "Splash Odd" }
+    };
+    static const char* numetal[6][3] = {
+        { "Bounce Pocket", "Ghost Shuffle", "Kick Skip" },
+        { "Open Chorus", "Ride Bounce", "China Hook" },
+        { "Half-Time Bounce", "Floor Drop", "Skip Slam" },
+        { "Hat Build", "Snare Climb", "Tom Bounce" },
+        { "Pickup Bounce", "Fill Cue", "Splash Handoff" },
+        { "Clean Intro", "Ride Outro", "Ghost Tag" }
+    };
+    static const char* blackened[6][3] = {
+        { "Tremolo Drive", "Blast Wash", "Ride Storm" },
+        { "Epic Chorus", "China Wash", "Bell Ostinato" },
+        { "Doom Drop", "Half-Time Wash", "Floor Drone" },
+        { "Blast Build", "Cymbal Swell", "Tom Storm" },
+        { "Wash Handoff", "Bell Cue", "China Cut" },
+        { "Drone Intro", "Ride Outro", "Splash Wash" }
+    };
+    static const char* altrock[6][3] = {
+        { "Driving 8ths", "Ghost Pocket", "Kick Skip" },
+        { "Open Chorus", "Ride Lift", "Crash Hook" },
+        { "Half-Time Bridge", "Floor Drop", "Skip Pocket" },
+        { "Hat Build", "Snare Climb", "Tom Lift" },
+        { "Pickup Fill", "Linear Cue", "Splash Handoff" },
+        { "Clean Intro", "Ride Outro", "Ghost Tag" }
+    };
+    static const char* heavyrock[6][3] = {
+        { "Straight 8ths", "Shuffle Pocket", "Kick Push" },
+        { "Open Chorus", "Ride Anthem", "Crash Hook" },
+        { "Half-Time Stomp", "Floor Drop", "Skip Slam" },
+        { "Hat Build", "Snare Climb", "Tom Stomp" },
+        { "Pickup Fill", "Linear Cue", "China Handoff" },
+        { "Clean Intro", "Ride Outro", "Splash Tag" }
+    };
+    static const char* progmetal[6][3] = {
+        { "5/4 Drive", "Linear Pocket", "Kick Morse" },
+        { "Odd Chorus", "Bell Ostinato", "China Answer" },
+        { "Half-Time Mesh", "Tom Morse", "Floor Cascade" },
+        { "Odd Build", "Cascade Climb", "Snare Linear" },
+        { "Peart Handoff", "Triplet Cue", "Bell Pickup" },
+        { "Clean Intro", "Ride Outro", "Splash Odd" }
+    };
+    static const char* progrock[6][3] = {
+        { "6/8 Drive", "Linear Pocket", "Ride ostinato" },
+        { "Odd Chorus", "Bell ostinato", "China Answer" },
+        { "Half-Time 6/8", "Tom ostinato", "Floor Cascade" },
+        { "Odd Build", "Cascade Climb", "Snare Linear" },
+        { "Peart Handoff", "Triplet Cue", "Bell Pickup" },
+        { "Clean Intro", "Ride Outro", "Splash Odd" }
+    };
+
+    const int s = juce::jlimit (0, 5, static_cast<int> (section));
+    switch (genre)
+    {
+        case Genre::Deathcore:  return deathcore[s][preset];
+        case Genre::Djent:      return djent[s][preset];
+        case Genre::NuMetal:    return numetal[s][preset];
+        case Genre::Blackened:  return blackened[s][preset];
+        case Genre::AltRock:    return altrock[s][preset];
+        case Genre::HeavyRock:  return heavyrock[s][preset];
+        case Genre::ProgMetal:  return progmetal[s][preset];
+        case Genre::ProgRock:   return progrock[s][preset];
+        case Genre::Metalcore:
+        case Genre::Count:
+        default:                return metalcore[s][preset];
+    }
+}
+
 int stepsPerBarForSnap (GridSnap snap, int numerator, int denominator)
 {
     const int quarters = juce::jmax (1, numerator * 4 / juce::jmax (1, denominator));
@@ -93,170 +202,172 @@ void remapPatternSnap (Pattern& pattern, int newStepsPerBar)
     pattern.stepsPerBar = newStepsPerBar;
 }
 
+int countHits (const Pattern& pattern)
+{
+    int n = 0;
+    for (const auto& lane : pattern.lanes)
+        n += (int) lane.hits.size();
+    return n;
+}
+
+bool patternHasPiece (const Pattern& pattern, Piece piece)
+{
+    for (const auto& lane : pattern.lanes)
+        if (lane.piece == piece && ! lane.hits.empty())
+            return true;
+    return false;
+}
+
 namespace {
 
 void addHit (Lane& lane, int step, int velocity, bool ghost = false)
 {
-    lane.hits.push_back ({ step, velocity, ghost });
-}
-
-Lane makeLane (Piece piece)
-{
-    Lane lane;
-    lane.piece = piece;
-    return lane;
-}
-
-void fillHats (Lane& hats, int steps, int baseVel, bool openOnAnd)
-{
-    for (int s = 0; s < steps; ++s)
+    if (step < 0)
+        return;
+    for (auto& hit : lane.hits)
     {
-        const bool accent = (s % 4) == 0;
-        const int vel = accent ? baseVel + 12 : baseVel - (s % 2 == 0 ? 4 : 14);
-        addHit (hats, s, juce::jlimit (28, 127, vel), ! accent && (s % 2 == 1));
-        juce::ignoreUnused (openOnAnd);
+        if (hit.step == step)
+        {
+            hit.velocity = juce::jmax (hit.velocity, velocity);
+            hit.ghost = hit.ghost && ghost;
+            return;
+        }
     }
+    lane.hits.push_back ({ step, juce::jlimit (1, 127, velocity), ghost });
 }
 
-} // namespace
-
-Pattern makePreviewPattern (Genre genre, Section section, int bars, Turnaround turnaround)
+int laneIndex (Pattern& pattern, Piece piece)
 {
-    Pattern p;
-    p.genre = genre;
-    p.section = section;
-    p.bars = juce::jlimit (1, 8, bars);
-    p.turnaround = turnaround;
-    p.stepsPerBar = 16;
-    p.numerator = 4;
-    p.denominator = 4;
+    for (int i = 0; i < (int) pattern.lanes.size(); ++i)
+        if (pattern.lanes[static_cast<size_t> (i)].piece == piece)
+            return i;
+    pattern.lanes.push_back ({ piece, {} });
+    return (int) pattern.lanes.size() - 1;
+}
 
-    if (genre == Genre::Djent || genre == Genre::ProgMetal)
+Lane& laneFor (Pattern& pattern, Piece piece)
+{
+    return pattern.lanes[static_cast<size_t> (laneIndex (pattern, piece))];
+}
+
+void stripFrom (Lane& lane, int fromStep)
+{
+    lane.hits.erase (std::remove_if (lane.hits.begin(), lane.hits.end(),
+                                     [fromStep] (const Hit& h) { return h.step >= fromStep; }),
+                     lane.hits.end());
+}
+
+void meterFor (Genre genre, int& num, int& den, int& steps)
+{
+    num = 4;
+    den = 4;
+    steps = 16;
+    if (genre == Genre::Djent)
     {
-        p.numerator = 7;
-        p.denominator = 8;
-        p.stepsPerBar = 14;
+        num = 7;
+        den = 8;
+        steps = 14;
+    }
+    else if (genre == Genre::ProgMetal)
+    {
+        num = 5;
+        den = 4;
+        steps = 20;
     }
     else if (genre == Genre::ProgRock)
     {
-        p.numerator = 5;
-        p.denominator = 4;
-        p.stepsPerBar = 20;
+        num = 6;
+        den = 8;
+        steps = 12;
     }
+}
 
-    const int steps = p.bars * p.stepsPerBar;
+void writeGroove (Pattern& p)
+{
     const int spb = p.stepsPerBar;
-
-    auto kick  = makeLane (Piece::Kick);
-    auto snare = makeLane (Piece::Snare);
-    auto ghost = makeLane (Piece::Rim);
-    auto hats  = makeLane (Piece::HiHat);
-    auto ride  = makeLane (Piece::Ride);
-    auto crash = makeLane (Piece::CrashL);
-    auto tom1  = makeLane (Piece::Tom1);
-    auto tom2  = makeLane (Piece::Tom2);
-    auto fl1   = makeLane (Piece::Floor1);
-    auto fl2   = makeLane (Piece::Floor2);
-    auto china = makeLane (Piece::China);
-
-    const bool chorus = section == Section::Chorus || section == Section::IntroOutro;
-    const bool breakdown = section == Section::Breakdown;
-    const bool build = section == Section::Build || section == Section::Transition;
+    const bool chorus = p.section == Section::Chorus || p.section == Section::IntroOutro;
+    const bool breakdown = p.section == Section::Breakdown;
+    const bool building = p.section == Section::Build || p.section == Section::Transition;
+    for (auto piece : visiblePieces (p.kit))
+        laneFor (p, piece);
+    auto& kick = laneFor (p, Piece::Kick);
+    auto& snare = laneFor (p, Piece::Snare);
+    auto& ghost = laneFor (p, Piece::Rim);
+    auto& hats = laneFor (p, Piece::HiHat);
+    auto& ride = laneFor (p, Piece::Ride);
+    auto& crash = laneFor (p, Piece::CrashL);
+    auto& china = laneFor (p, Piece::China);
+    auto& pedal = laneFor (p, Piece::Pedal);
 
     for (int bar = 0; bar < p.bars; ++bar)
     {
         const int o = bar * spb;
-        const bool lastBar = bar == p.bars - 1;
-        const bool fillBar = lastBar && turnaround != Turnaround::Off;
-
         if (breakdown)
         {
             addHit (kick, o + 0, 124);
-            addHit (kick, o + 3, 118);
-            addHit (kick, o + 6, 120);
-            addHit (kick, o + 10, 122);
-            addHit (snare, o + 8, 126);
+            addHit (kick, o + juce::jmax (2, spb / 4), 116);
+            addHit (kick, o + spb / 2, 120);
+            addHit (snare, o + spb / 2, 126);
             addHit (china, o + 0, 118);
-            addHit (china, o + 8, 112);
-            addHit (ghost, o + 4, 36, true);
-            addHit (ghost, o + 12, 32, true);
+            addHit (china, o + spb / 2, 110);
+            addHit (ghost, o + spb / 4, 34, true);
+            addHit (ghost, o + (3 * spb) / 4, 30, true);
+            if (p.kit == KitConfig::Maximalist)
+                addHit (laneFor (p, Piece::Gong), o + 0, 108);
+            continue;
         }
-        else if (genre == Genre::Deathcore)
+
+        if (p.genre == Genre::Deathcore || p.genre == Genre::Blackened)
         {
-            for (int s = 0; s < spb; s += 2)
-                addHit (kick, o + s, 110 + (s % 4 == 0 ? 12 : 0));
-            addHit (snare, o + 4, 124);
-            addHit (snare, o + 12, 126);
-            addHit (ghost, o + 7, 34, true);
-            addHit (ghost, o + 15, 30, true);
-            fillHats (hats, 0, 0, false);
+            const int kickStep = p.genre == Genre::Blackened ? 1 : 2;
+            for (int s = 0; s < spb; s += kickStep)
+                addHit (kick, o + s, 108 + ((s % 4) == 0 ? 14 : 0));
+            addHit (snare, o + spb / 4, 124);
+            addHit (snare, o + (3 * spb) / 4, 126);
+            addHit (ghost, o + spb / 4 + 2, 32, true);
             for (int s = 0; s < spb; ++s)
-                addHit (hats, o + s, 70 + ((s % 2) == 0 ? 18 : 0));
+                addHit (p.genre == Genre::Blackened ? ride : hats, o + s, 68 + ((s % 2) == 0 ? 18 : 0), s % 2 == 1);
         }
-        else if (genre == Genre::Djent || genre == Genre::ProgMetal)
+        else if (p.genre == Genre::Djent || p.genre == Genre::ProgMetal || p.genre == Genre::ProgRock)
         {
             addHit (kick, o + 0, 122);
             addHit (kick, o + 3, 108);
-            addHit (kick, o + 5, 116);
-            addHit (kick, o + 8, 120);
-            addHit (kick, o + 11, 110);
-            addHit (snare, o + 4, 124);
-            addHit (snare, o + 10, 122);
+            addHit (kick, o + juce::jmin (spb - 1, 5), 116);
+            addHit (kick, o + juce::jmin (spb - 1, 8), 120);
+            addHit (kick, o + juce::jmin (spb - 1, 11), 110);
+            addHit (snare, o + juce::jmin (spb - 1, spb / 3), 124);
+            addHit (snare, o + juce::jmin (spb - 1, (2 * spb) / 3), 122);
             addHit (ghost, o + 2, 38, true);
-            addHit (ghost, o + 7, 32, true);
-            addHit (ghost, o + 13, 36, true);
+            addHit (ghost, o + juce::jmin (spb - 1, 7), 32, true);
+            addHit (ghost, o + juce::jmin (spb - 1, spb - 1), 34, true);
             for (int s = 0; s < spb; s += 2)
                 addHit (ride, o + s, 78 + ((s % 4) == 0 ? 16 : 0));
-            if (bar == 0)
-                addHit (crash, o + 0, 120);
+            if (p.kit != KitConfig::FourTom && bar % 2 == 1)
+            {
+                const auto toms = tomPieces (p.kit);
+                for (int i = 0; i < (int) toms.size(); ++i)
+                    addHit (laneFor (p, toms[static_cast<size_t> (i)]), o + juce::jmin (spb - 1, 4 + i), 96 + i * 3);
+            }
         }
-        else if (genre == Genre::ProgRock)
-        {
-            addHit (kick, o + 0, 112);
-            addHit (kick, o + 6, 104);
-            addHit (kick, o + 10, 110);
-            addHit (kick, o + 16, 108);
-            addHit (snare, o + 8, 118);
-            addHit (snare, o + 18, 116);
-            addHit (ghost, o + 4, 40, true);
-            addHit (ghost, o + 12, 36, true);
-            for (int s = 0; s < spb; s += 2)
-                addHit (hats, o + s, 74 + ((s % 4) == 0 ? 14 : 0));
-            if (chorus)
-                addHit (ride, o + 0, 96);
-        }
-        else if (genre == Genre::NuMetal || genre == Genre::HeavyRock || genre == Genre::AltRock)
+        else if (p.genre == Genre::NuMetal || p.genre == Genre::HeavyRock || p.genre == Genre::AltRock)
         {
             addHit (kick, o + 0, 118);
-            addHit (kick, o + 6, 108);
-            addHit (kick, o + 8, 114);
-            addHit (kick, o + 11, 102);
-            addHit (snare, o + 4, 122);
-            addHit (snare, o + 12, 124);
+            addHit (kick, o + juce::jmin (spb - 1, 6), 108);
+            addHit (kick, o + spb / 2, 114);
+            addHit (kick, o + juce::jmin (spb - 1, spb / 2 + 3), 102);
+            addHit (snare, o + spb / 4, 122);
+            addHit (snare, o + (3 * spb) / 4, 124);
             addHit (ghost, o + 3, 34, true);
             addHit (ghost, o + 7, 30, true);
             addHit (ghost, o + 10, 36, true);
-            addHit (ghost, o + 15, 28, true);
-            const int hatStep = genre == Genre::AltRock ? 2 : 2;
-            for (int s = 0; s < spb; s += hatStep)
-                addHit (chorus ? ride : hats, o + s, 80 + ((s % 4) == 0 ? 16 : 0));
-            if (bar == 0)
-                addHit (crash, o + 0, 118);
-        }
-        else if (genre == Genre::Blackened)
-        {
-            for (int s = 0; s < spb; ++s)
-                addHit (kick, o + s, 100 + ((s % 2) == 0 ? 10 : 0));
-            addHit (snare, o + 4, 120);
-            addHit (snare, o + 12, 122);
+            addHit (ghost, o + juce::jmin (spb - 1, 15), 28, true);
             for (int s = 0; s < spb; s += 2)
-                addHit (ride, o + s, 86);
-            if (bar == 0)
-                addHit (crash, o + 0, 114);
+                addHit (chorus ? ride : hats, o + s, 80 + ((s % 4) == 0 ? 16 : 0));
+            addHit (pedal, o + spb / 4, 70);
+            addHit (pedal, o + (3 * spb) / 4, 68);
         }
         else
         {
-            // Metalcore verse / chorus
             addHit (kick, o + 0, 124);
             addHit (kick, o + 2, 112);
             addHit (kick, o + 3, 108);
@@ -274,61 +385,242 @@ Pattern makePreviewPattern (Genre genre, Section section, int bars, Turnaround t
             addHit (ghost, o + 13, 34, true);
             addHit (ghost, o + 15, 28, true);
             for (int s = 0; s < spb; ++s)
-            {
-                const int vel = (s % 4 == 0) ? 96 : (s % 2 == 0 ? 78 : 58);
-                addHit (chorus ? ride : hats, o + s, vel, s % 2 == 1);
-            }
-            if (bar == 0)
-                addHit (crash, o + 0, 122);
+                addHit (chorus ? ride : hats, o + s, (s % 4 == 0) ? 96 : (s % 2 == 0 ? 78 : 58), s % 2 == 1);
             if (chorus && (bar % 2 == 0))
                 addHit (china, o + 0, 110);
         }
 
-        if (build && ! fillBar)
+        if (p.preset == 1)
         {
-            const int ramp = 70 + bar * 12;
-            addHit (snare, o + spb - 4, ramp);
-            addHit (snare, o + spb - 2, ramp + 10);
-            addHit (tom1, o + spb - 3, ramp + 6);
+            addHit (kick, o + juce::jmin (spb - 1, 5), 104);
+            addHit (ghost, o + juce::jmin (spb - 1, 6), 34, true);
+            addHit (laneFor (p, Piece::Bell), o + 0, 88);
+            if (bar % 2 == 1)
+                addHit (laneFor (p, Piece::Splash), o + spb / 2, 92);
+        }
+        else if (p.preset == 2)
+        {
+            addHit (kick, o + 1, 110);
+            addHit (kick, o + juce::jmin (spb - 1, 7), 114);
+            addHit (kick, o + juce::jmin (spb - 1, 9), 108);
+            addHit (kick, o + juce::jmin (spb - 1, 13), 116);
+            if (p.section != Section::Breakdown)
+                addHit (china, o + juce::jmin (spb - 1, spb / 2), 100);
         }
 
-        if (fillBar)
-        {
-            // Clear late-bar groove and write a 1-bar turnaround.
-            auto stripFrom = [&] (Lane& lane, int fromStep)
-            {
-                lane.hits.erase (std::remove_if (lane.hits.begin(), lane.hits.end(),
-                    [&] (const Hit& h) { return h.step >= fromStep; }), lane.hits.end());
-            };
-            const int fillStart = o + juce::jmax (0, spb - 16);
-            stripFrom (kick, fillStart);
-            stripFrom (snare, fillStart);
-            stripFrom (ghost, fillStart);
-            stripFrom (hats, fillStart);
-            stripFrom (ride, fillStart);
+        if (bar == 0)
+            addHit (crash, o + 0, 122);
 
-            addHit (snare, fillStart + 0, 96);
-            addHit (snare, fillStart + 2, 104);
-            addHit (tom1,  fillStart + 4, 110);
-            addHit (tom1,  fillStart + 6, 114);
-            addHit (tom2,  fillStart + 8, 116);
-            addHit (fl1,   fillStart + 10, 120);
-            addHit (fl1,   fillStart + 11, 112);
-            addHit (fl2,   fillStart + 12, 118);
-            addHit (fl2,   fillStart + 13, 122);
-            addHit (kick,  fillStart + 0, 120);
-            addHit (kick,  fillStart + 8, 118);
-            addHit (kick,  fillStart + 14, 124);
-            addHit (crash, juce::jmin (steps - 1, (bar + 1) * spb - 1), 127);
-            if (turnaround == Turnaround::TransitionCue || turnaround == Turnaround::Auto)
-                addHit (china, fillStart + 12, 108);
+        if (building)
+        {
+            const int ramp = 72 + bar * 10;
+            addHit (snare, o + juce::jmax (0, spb - 4), ramp);
+            addHit (snare, o + juce::jmax (0, spb - 2), ramp + 10);
+        }
+
+        if (p.kit == KitConfig::Maximalist && chorus && bar == 0)
+            addHit (laneFor (p, Piece::Octoban), o + spb / 2, 100);
+    }
+}
+
+FillStyle resolvedFillStyle (const Pattern& p)
+{
+    if (p.fillStyle != FillStyle::Auto)
+        return p.fillStyle;
+    if (p.genre == Genre::ProgRock || p.genre == Genre::ProgMetal || p.genre == Genre::Djent)
+        return FillStyle::PeartCascade;
+    if (p.kit == KitConfig::Maximalist)
+        return FillStyle::OctobanRun;
+    if (p.genre == Genre::Deathcore || p.genre == Genre::Metalcore)
+        return FillStyle::DoubleKickRamp;
+    return FillStyle::LinearBurst;
+}
+
+void resolveDownbeat (Pattern& p, int startStep, int fillSteps, bool transitionCue)
+{
+    const int last = juce::jmax (0, startStep + fillSteps - 1);
+    addHit (laneFor (p, Piece::CrashL), juce::jmin (p.bars * p.stepsPerBar - 1, last), 127);
+    addHit (laneFor (p, Piece::Kick), last, 124);
+    if (transitionCue)
+        addHit (laneFor (p, Piece::China), juce::jmax (startStep, last - 1), 112);
+    if (p.numerator != 4 || p.denominator != 4)
+        addHit (laneFor (p, Piece::Bell), juce::jmax (startStep, last - 2), 100);
+}
+
+void writeFill (Pattern& p, int startStep, int fillSteps, bool transitionCue)
+{
+    auto toms = tomPieces (p.kit);
+    for (auto piece : visiblePieces (p.kit))
+        laneFor (p, piece);
+    auto& kick = laneFor (p, Piece::Kick);
+    auto& snare = laneFor (p, Piece::Snare);
+    auto& bell = laneFor (p, Piece::Bell);
+    auto& splash = laneFor (p, Piece::Splash);
+
+    for (auto& lane : p.lanes)
+        stripFrom (lane, startStep);
+
+    const int n = juce::jmax (1, fillSteps);
+    const auto style = resolvedFillStyle (p);
+
+    if (style == FillStyle::PeartCascade || style == FillStyle::TripletSweep)
+    {
+        const int group = style == FillStyle::TripletSweep ? 3 : 4;
+        for (int i = 0; i < n; ++i)
+        {
+            const int step = startStep + i;
+            const int vel = 88 + (i * 34) / n;
+            const int tomIndex = (int) toms.size() - 1 - ((i / juce::jmax (1, n / juce::jmax (1, (int) toms.size()))) % juce::jmax (1, (int) toms.size()));
+            const int zig = (i % (group * 2) < group) ? tomIndex : juce::jmax (0, tomIndex - 1);
+            if (i % group == group - 1)
+                addHit (snare, step, vel + 6);
+            else
+                addHit (laneFor (p, toms[static_cast<size_t> (juce::jlimit (0, (int) toms.size() - 1, zig))]), step, vel);
+            if (i % 6 == 0)
+                addHit (kick, step, 108);
+            if (i % 8 == 4)
+                addHit (bell, step, 96);
         }
     }
+    else if (style == FillStyle::LinearBurst)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const int step = startStep + i;
+            const int vel = 90 + (i * 30) / n;
+            const int voice = i % 3;
+            if (voice == 0)
+                addHit (snare, step, vel);
+            else if (voice == 1)
+                addHit (laneFor (p, toms[static_cast<size_t> ((i / 3) % juce::jmax (1, (int) toms.size()))]), step, vel);
+            else
+                addHit (kick, step, vel);
+            if (i == n / 2)
+                addHit (splash, step, 94);
+        }
+    }
+    else if (style == FillStyle::DoubleKickRamp)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const int step = startStep + i;
+            addHit (kick, step, 100 + (i * 24) / n);
+            if (i % 2 == 0)
+                addHit (snare, step, 96 + (i * 20) / n);
+            if (i > n / 2)
+                addHit (laneFor (p, toms[static_cast<size_t> ((i - n / 2) % juce::jmax (1, (int) toms.size()))]), step, 108);
+        }
+    }
+    else // OctobanRun
+    {
+        if (p.kit == KitConfig::Maximalist)
+            addHit (laneFor (p, Piece::Octoban), startStep, 110);
+        for (int i = 0; i < n; ++i)
+        {
+            const int step = startStep + i;
+            const int vel = 92 + (i * 30) / n;
+            if (i < 2 && p.kit != KitConfig::FourTom)
+                addHit (laneFor (p, Piece::Tom0), step, vel);
+            else
+                addHit (laneFor (p, toms[static_cast<size_t> (juce::jmin ((int) toms.size() - 1, i * (int) toms.size() / n))]), step, vel);
+            if (i % 3 == 2)
+                addHit (kick, step, 112);
+        }
+        if (p.kit == KitConfig::Maximalist)
+            addHit (laneFor (p, Piece::Gong), startStep + n - 1, 118);
+    }
 
-    juce::ignoreUnused (steps);
+    resolveDownbeat (p, startStep, fillSteps, transitionCue);
+}
 
-    p.lanes = { kick, snare, ghost, hats, ride, crash, tom1, tom2, fl1, fl2, china };
+void applyBuildToFill (Pattern& p)
+{
+    const int windowSteps = p.bars * p.stepsPerBar;
+    const int fillSteps = juce::jmax (1, p.fillBeats * p.stepsPerBar / juce::jmax (1, p.numerator));
+    if (! (p.bars == 2 || p.bars == 4))
+        return;
+    if (fillSteps >= windowSteps)
+        return;
+    if (p.section != Section::Transition && p.section != Section::Build && p.turnaround == Turnaround::Off)
+        return;
+
+    p.builtFill = true;
+    const int buildEnd = windowSteps - fillSteps;
+    for (auto piece : visiblePieces (p.kit))
+        laneFor (p, piece);
+    auto& snare = laneFor (p, Piece::Snare);
+    auto& kick = laneFor (p, Piece::Kick);
+    auto& hats = laneFor (p, Piece::HiHat);
+    const auto toms = tomPieces (p.kit);
+
+    for (int s = 0; s < buildEnd; ++s)
+    {
+        const float t = (float) s / (float) juce::jmax (1, buildEnd - 1);
+        const int vel = 48 + juce::roundToInt (t * 70.f);
+        if (s % 2 == 0)
+            addHit (snare, s, vel, vel < 70);
+        if (s % 4 == 0)
+            addHit (kick, s, 90 + juce::roundToInt (t * 30.f));
+        if (s % 2 == 1)
+            addHit (hats, s, 60 + juce::roundToInt (t * 40.f));
+        if (s > buildEnd / 2 && ! toms.empty())
+            addHit (laneFor (p, toms[static_cast<size_t> (s % (int) toms.size())]), s, vel);
+    }
+
+    writeFill (p, buildEnd, fillSteps, p.turnaround != Turnaround::RepeatCue);
+}
+
+void applyTurnaround (Pattern& p)
+{
+    if (p.turnaround == Turnaround::Off)
+        return;
+    if (p.section != Section::Verse && p.section != Section::Chorus && p.section != Section::IntroOutro)
+        return;
+    if (p.builtFill)
+        return;
+
+    const int cueSteps = p.turnaround == Turnaround::RepeatCue ? juce::jmax (2, p.stepsPerBar / 4)
+                                                              : juce::jmax (4, p.stepsPerBar / 2);
+    const int start = p.bars * p.stepsPerBar - cueSteps;
+    writeFill (p, start, cueSteps, p.turnaround != Turnaround::RepeatCue);
+}
+
+} // namespace
+
+Pattern generatePattern (const GenerateRequest& request)
+{
+    Pattern p;
+    p.genre = request.genre;
+    p.section = request.section;
+    p.kit = request.kit;
+    p.preset = juce::jlimit (0, kPresetsPerSection - 1, request.preset);
+    p.bars = juce::jlimit (1, 8, request.bars);
+    p.turnaround = request.turnaround;
+    p.fillStyle = request.fillStyle;
+    p.fillBeats = request.fillBeats;
+    meterFor (p.genre, p.numerator, p.denominator, p.stepsPerBar);
+
+    writeGroove (p);
+
+    const bool transitionWindow = (p.bars == 2 || p.bars == 4)
+        && (p.section == Section::Transition || p.section == Section::Build);
+    if (transitionWindow)
+        applyBuildToFill (p);
+    else
+        applyTurnaround (p);
+
+    remapPatternSnap (p, stepsPerBarForSnap (request.snap, p.numerator, p.denominator));
     return p;
+}
+
+Pattern makePreviewPattern (Genre genre, Section section, int bars, Turnaround turnaround)
+{
+    GenerateRequest req;
+    req.genre = genre;
+    req.section = section;
+    req.bars = bars;
+    req.turnaround = turnaround;
+    return generatePattern (req);
 }
 
 } // namespace drumminator

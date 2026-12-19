@@ -24,6 +24,12 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+file(GLOB DRUMMINATOR_SAMPLE_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Samples/*.flac)
+juce_add_binary_data(DrumminatorSamples
+    HEADER_NAME BinaryData.h
+    NAMESPACE BinaryData
+    SOURCES ${DRUMMINATOR_SAMPLE_FILES})
+
 if(APPLE)
     set(DRUMMINATOR_FORMATS VST3 AU Standalone)
 else()
@@ -48,17 +54,28 @@ juce_add_plugin(Drumminator
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     NEEDS_WEB_BROWSER FALSE)
 
-set(DRUMMINATOR_SOURCES
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
+set(DRUMMINATOR_ENGINE
     Source/Engine/Kit.cpp
     Source/Engine/Pattern.cpp
+    Source/Engine/MidiExport.cpp
+    Source/Engine/Sampler.cpp
+    Source/Engine/FxChain.cpp)
+
+set(DRUMMINATOR_UI
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
     Source/Ui/PatternGrid.cpp
     Source/Ui/DrumPads.cpp
     Source/Ui/MixerStrip.cpp
-    Source/Ui/FxRack.cpp)
+    Source/Ui/FxRack.cpp
+    Source/Ui/WindowPlacement.cpp
+    Source/Ui/WindowRecovery.cpp)
 
-target_sources(Drumminator PRIVATE ${DRUMMINATOR_SOURCES})
+if(APPLE)
+    list(APPEND DRUMMINATOR_UI Source/Ui/WindowRecovery_mac.mm)
+endif()
+
+target_sources(Drumminator PRIVATE ${DRUMMINATOR_ENGINE} ${DRUMMINATOR_UI})
 target_include_directories(Drumminator PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 
 target_compile_definitions(Drumminator PUBLIC
@@ -70,13 +87,16 @@ target_compile_definitions(Drumminator PUBLIC
 
 target_link_libraries(Drumminator
     PRIVATE
+        DrumminatorSamples
         juce::juce_audio_utils
+        juce::juce_dsp
         juce::juce_gui_extra
         juce::juce_recommended_config_flags)
 
 add_executable(DrumminatorShot
     Source/ShotMain.cpp
-    ${DRUMMINATOR_SOURCES})
+    ${DRUMMINATOR_ENGINE}
+    ${DRUMMINATOR_UI})
 target_include_directories(DrumminatorShot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
 target_compile_definitions(DrumminatorShot PRIVATE
     JUCE_WEB_BROWSER=0
@@ -86,11 +106,34 @@ target_compile_definitions(DrumminatorShot PRIVATE
     JUCE_REPORT_APP_USAGE=0
     JucePlugin_Name="Drumminator")
 target_link_libraries(DrumminatorShot PRIVATE
+    DrumminatorSamples
     juce::juce_audio_utils
+    juce::juce_dsp
     juce::juce_gui_extra
     juce::juce_recommended_config_flags)
 
+enable_testing()
+add_executable(DrumminatorTests
+    Tests/TestMain.cpp
+    ${DRUMMINATOR_ENGINE}
+    ${DRUMMINATOR_UI})
+target_include_directories(DrumminatorTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+target_compile_definitions(DrumminatorTests PRIVATE
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_REPORT_APP_USAGE=0
+    JucePlugin_Name="Drumminator")
+target_link_libraries(DrumminatorTests PRIVATE
+    DrumminatorSamples
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+add_test(NAME drumminator COMMAND DrumminatorTests WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
 if(APPLE)
-    set_target_properties(Drumminator DrumminatorShot PROPERTIES
+    set_target_properties(Drumminator DrumminatorShot DrumminatorTests PROPERTIES
         XCODE_ATTRIBUTE_CLANG_LINK_OBJC_RUNTIME YES)
 endif()

@@ -1,9 +1,15 @@
 #include "PluginEditor.h"
 #include "Ui/Theme.h"
+#include "Ui/WindowPlacement.h"
+#include "Ui/WindowRecovery.h"
 
 namespace {
 constexpr int kEditorWidth = 1520;
 constexpr int kEditorHeight = 980;
+constexpr int kEditorMinWidth = 1280;
+constexpr int kEditorMinHeight = 860;
+constexpr int kEditorMaxWidth = 2200;
+constexpr int kEditorMaxHeight = 1400;
 }
 
 class DrumminatorEditor::DragMidiButton : public juce::TextButton
@@ -35,9 +41,17 @@ DrumminatorEditor::DrumminatorEditor (DrumminatorProcessor& p)
     buildControls();
     processor.addChangeListener (this);
     refresh();
-    setSize (kEditorWidth, kEditorHeight);
+
+    drumminator::WorkArea workAreas[16];
+    const int displayCount = drumminator::collectDisplayWorkAreas (workAreas, 16);
+    const auto fitted = drumminator::fitContentToWorkAreas (kEditorWidth, kEditorHeight,
+                                                           kEditorMinWidth, kEditorMinHeight,
+                                                           kEditorMaxWidth, kEditorMaxHeight,
+                                                           workAreas, displayCount, 0, 28);
+    setSize (fitted.width, fitted.height);
     setResizable (true, true);
-    setResizeLimits (1280, 860, 2200, 1400);
+    setResizeLimits (fitted.minWidth, fitted.minHeight, kEditorMaxWidth, kEditorMaxHeight);
+    startTimerHz (20);
 }
 
 DrumminatorEditor::~DrumminatorEditor()
@@ -63,6 +77,10 @@ void DrumminatorEditor::buildControls()
     bpmReadout.setColour (juce::Label::textColourId, drumminator::theme::textDim());
     add (bpmReadout);
 
+    sourceLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+    sourceLabel.setJustificationType (juce::Justification::centred);
+    add (sourceLabel);
+
     status.setColour (juce::Label::textColourId, drumminator::theme::textDim());
     status.setFont (juce::Font (juce::FontOptions (11.0f)));
     add (status);
@@ -83,6 +101,12 @@ void DrumminatorEditor::buildControls()
         genreBox.addItem (drumminator::genreName (static_cast<drumminator::Genre> (i)), i + 1);
     for (int i = 0; i < static_cast<int> (drumminator::Section::Count); ++i)
         sectionBox.addItem (drumminator::sectionName (static_cast<drumminator::Section> (i)), i + 1);
+    for (int i = 0; i < static_cast<int> (drumminator::KitConfig::Count); ++i)
+        kitBox.addItem (drumminator::kitConfigName (static_cast<drumminator::KitConfig> (i)), i + 1);
+    for (int i = 0; i < drumminator::kPresetsPerSection; ++i)
+        presetBox.addItem (drumminator::presetName (processor.getGenre(), processor.getSection(), i), i + 1);
+    for (int i = 0; i < static_cast<int> (drumminator::FillStyle::Count); ++i)
+        fillStyleBox.addItem (drumminator::fillStyleName (static_cast<drumminator::FillStyle> (i)), i + 1);
     barsBox.addItem ("1 Bar", 1);
     barsBox.addItem ("2 Bars", 2);
     barsBox.addItem ("4 Bars", 4);
@@ -96,13 +120,16 @@ void DrumminatorEditor::buildControls()
 
     genreBox.onChange = [this] { processor.setGenre (static_cast<drumminator::Genre> (genreBox.getSelectedId() - 1)); };
     sectionBox.onChange = [this] { processor.setSection (static_cast<drumminator::Section> (sectionBox.getSelectedId() - 1)); };
+    kitBox.onChange = [this] { processor.setKitConfig (static_cast<drumminator::KitConfig> (kitBox.getSelectedId() - 1)); };
+    presetBox.onChange = [this] { processor.setPreset (presetBox.getSelectedId() - 1); };
     barsBox.onChange = [this] { processor.setBars (barsBox.getSelectedId()); };
     turnaroundBox.onChange = [this] { processor.setTurnaround (static_cast<drumminator::Turnaround> (turnaroundBox.getSelectedId() - 1)); };
     fillBox.onChange = [this] { processor.setFillChoice (fillBox.getSelectedId()); };
+    fillStyleBox.onChange = [this] { processor.setFillStyle (static_cast<drumminator::FillStyle> (fillStyleBox.getSelectedId() - 1)); };
 
-    add (genreBox); add (sectionBox); add (barsBox); add (turnaroundBox); add (fillBox);
+    add (genreBox); add (sectionBox); add (presetBox); add (kitBox); add (barsBox); add (turnaroundBox); add (fillBox); add (fillStyleBox);
 
-    auto makeDrag = [this] (const juce::String& label, const juce::String& part)
+    auto makeDrag = [this] (const juce::String& label, drumminator::ExportPart part)
     {
         auto button = std::make_unique<DragMidiButton>();
         button->setButtonText (label);
@@ -110,10 +137,20 @@ void DrumminatorEditor::buildControls()
         addAndMakeVisible (*button);
         return button;
     };
-    dragPattern = makeDrag ("Drag Pattern", "pattern");
-    dragLoop = makeDrag ("Drag Loop", "loop");
-    dragFill = makeDrag ("Drag Fill", "fill");
-    saveMidi.onClick = [this] { processor.writeTempMidiFile ("save"); };
+    dragPattern = makeDrag ("Drag Pattern", drumminator::ExportPart::Pattern);
+    dragLoop = makeDrag ("Drag Loop", drumminator::ExportPart::Loop);
+    dragFill = makeDrag ("Drag Fill", drumminator::ExportPart::Fill);
+    saveMidi.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Save MIDI", juce::File(), "*.mid");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  auto file = fc.getResult();
+                                  if (file != juce::File())
+                                      processor.writeTempMidiFile (drumminator::ExportPart::Loop).copyFileTo (file);
+                              });
+    };
     add (saveMidi);
 
     grid = std::make_unique<PatternGrid> (processor);
@@ -130,20 +167,30 @@ void DrumminatorEditor::refresh()
 {
     genreBox.setSelectedId (static_cast<int> (processor.getGenre()) + 1, juce::dontSendNotification);
     sectionBox.setSelectedId (static_cast<int> (processor.getSection()) + 1, juce::dontSendNotification);
+    kitBox.setSelectedId (static_cast<int> (processor.getKitConfig()) + 1, juce::dontSendNotification);
+    for (int i = 0; i < drumminator::kPresetsPerSection; ++i)
+        presetBox.changeItemText (i + 1, drumminator::presetName (processor.getGenre(), processor.getSection(), i));
+    presetBox.setSelectedId (processor.getPreset() + 1, juce::dontSendNotification);
     barsBox.setSelectedId (processor.getBars(), juce::dontSendNotification);
     turnaroundBox.setSelectedId (static_cast<int> (processor.getTurnaround()) + 1, juce::dontSendNotification);
     fillBox.setSelectedId (processor.getFillChoice(), juce::dontSendNotification);
+    fillStyleBox.setSelectedId (static_cast<int> (processor.getFillStyle()) + 1, juce::dontSendNotification);
     bpmSlider.setValue (processor.getBpm(), juce::dontSendNotification);
     playButton.setToggleState (processor.getPlaying(), juce::dontSendNotification);
     bpmReadout.setText (processor.isStandalone() ? "BPM"
                                                  : "DAW " + juce::String (juce::roundToInt (processor.getBpm())) + " BPM",
                         juce::dontSendNotification);
+    const bool midiIn = processor.getMidiInActive();
+    sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
+    sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
+                                                             : drumminator::theme::textDim());
     status.setText ("Live kit  |  GM map  |  Reason drag-and-drop  |  Drum samples provided by DrumGizmo.org",
                     juce::dontSendNotification);
     if (grid) grid->refresh();
     if (pads) pads->refresh();
     if (mixer) mixer->refresh();
     if (fx) fx->refresh();
+    if (mixer) mixer->resized();
 }
 
 void DrumminatorEditor::paint (juce::Graphics& g)
@@ -175,20 +222,24 @@ void DrumminatorEditor::resized()
     stopButton.setBounds (header.removeFromLeft (64).reduced (2, 6));
     header.removeFromLeft (8);
     bpmReadout.setBounds (header.removeFromLeft (108).reduced (0, 8));
-    bpmSlider.setBounds (header.removeFromLeft (170).reduced (2, 10));
+    bpmSlider.setBounds (header.removeFromLeft (150).reduced (2, 10));
+    sourceLabel.setBounds (header.removeFromLeft (78).reduced (2, 8));
     aboutButton.setBounds (header.removeFromRight (72).reduced (2, 6));
 
     auto tools = r.removeFromTop (46).reduced (10, 8);
-    genreBox.setBounds (tools.removeFromLeft (196).reduced (2, 0));
-    sectionBox.setBounds (tools.removeFromLeft (156).reduced (2, 0));
-    barsBox.setBounds (tools.removeFromLeft (88).reduced (2, 0));
-    turnaroundBox.setBounds (tools.removeFromLeft (132).reduced (2, 0));
-    fillBox.setBounds (tools.removeFromLeft (112).reduced (2, 0));
-    tools.removeFromLeft (8);
-    dragPattern->setBounds (tools.removeFromLeft (112).reduced (2, 0));
-    dragLoop->setBounds (tools.removeFromLeft (100).reduced (2, 0));
-    dragFill->setBounds (tools.removeFromLeft (96).reduced (2, 0));
-    saveMidi.setBounds (tools.removeFromLeft (108).reduced (2, 0));
+    genreBox.setBounds (tools.removeFromLeft (128).reduced (2, 0));
+    sectionBox.setBounds (tools.removeFromLeft (112).reduced (2, 0));
+    presetBox.setBounds (tools.removeFromLeft (138).reduced (2, 0));
+    kitBox.setBounds (tools.removeFromLeft (168).reduced (2, 0));
+    barsBox.setBounds (tools.removeFromLeft (70).reduced (2, 0));
+    turnaroundBox.setBounds (tools.removeFromLeft (104).reduced (2, 0));
+    fillBox.setBounds (tools.removeFromLeft (92).reduced (2, 0));
+    fillStyleBox.setBounds (tools.removeFromLeft (128).reduced (2, 0));
+    tools.removeFromLeft (4);
+    dragPattern->setBounds (tools.removeFromLeft (96).reduced (2, 0));
+    dragLoop->setBounds (tools.removeFromLeft (86).reduced (2, 0));
+    dragFill->setBounds (tools.removeFromLeft (82).reduced (2, 0));
+    saveMidi.setBounds (tools.removeFromLeft (92).reduced (2, 0));
 
     auto body = r.reduced (10, 8);
     status.setBounds (body.removeFromBottom (16));
@@ -213,6 +264,65 @@ void DrumminatorEditor::showAbout()
 void DrumminatorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     refresh();
+}
+
+void DrumminatorEditor::timerCallback()
+{
+    const bool midiIn = processor.getMidiInActive();
+    sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
+    sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
+                                                             : drumminator::theme::textDim());
+    if (mixer) mixer->refresh();
+    if (fx) fx->refresh();
+}
+
+void DrumminatorEditor::parentHierarchyChanged() { scheduleWindowRecovery(); }
+void DrumminatorEditor::visibilityChanged()
+{
+    if (isShowing())
+        scheduleWindowRecovery();
+}
+
+void DrumminatorEditor::scheduleWindowRecovery()
+{
+    if (recoveringWindow || recoveryScheduled || ! isShowing() || getPeer() == nullptr)
+        return;
+
+    recoveryScheduled = true;
+    juce::Component::SafePointer<DrumminatorEditor> safe (this);
+    juce::MessageManager::callAsync ([safe]
+    {
+        if (safe != nullptr)
+            safe->recoverWindowIfNeeded();
+    });
+    juce::Timer::callAfterDelay (250, [safe]
+    {
+        if (safe != nullptr)
+            safe->recoverWindowIfNeeded();
+    });
+    juce::Timer::callAfterDelay (700, [safe]
+    {
+        if (safe == nullptr)
+            return;
+        safe->recoverWindowIfNeeded();
+        safe->recoveryScheduled = false;
+    });
+}
+
+void DrumminatorEditor::recoverWindowIfNeeded()
+{
+    if (recoveringWindow || ! isShowing() || getPeer() == nullptr)
+        return;
+
+    const juce::ScopedValueSetter<bool> guard (recoveringWindow, true);
+    drumminator::recoverTopLevelWindow (*this,
+                                       { kEditorMinWidth, kEditorMinHeight },
+                                       0.f,
+                                       [this] (int width, int height, int minWidth, int minHeight)
+                                       {
+                                           setResizeLimits (minWidth, minHeight, kEditorMaxWidth, kEditorMaxHeight);
+                                           setSize (width, height);
+                                       });
 }
 
 juce::AudioProcessorEditor* createDrumminatorEditor (DrumminatorProcessor& p)

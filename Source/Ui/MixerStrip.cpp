@@ -75,10 +75,21 @@ void MixerStrip::paint (juce::Graphics& g)
     auto area = getLocalBounds().reduced (8, 6);
     area.removeFromTop (22);
     area.removeFromRight (118);
-    const int w = area.getWidth() / drumminator::kPieceCount;
+    const auto visible = processor.visiblePieces();
+    const int count = juce::jmax (1, (int) visible.size());
+    const int w = area.getWidth() / count;
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
-        auto col = juce::Rectangle<int> (area.getX() + i * w, area.getY(), w, area.getHeight());
+        const bool show = drumminator::pieceVisible (processor.getKitConfig(), static_cast<drumminator::Piece> (i));
+        channels[static_cast<size_t> (i)]->level.setVisible (show);
+        channels[static_cast<size_t> (i)]->pan.setVisible (show);
+        channels[static_cast<size_t> (i)]->mute.setVisible (show);
+        channels[static_cast<size_t> (i)]->solo.setVisible (show);
+    }
+    for (int vi = 0; vi < count; ++vi)
+    {
+        const int i = static_cast<int> (visible[static_cast<size_t> (vi)]);
+        auto col = juce::Rectangle<int> (area.getX() + vi * w, area.getY(), w, area.getHeight());
         const auto& ch = processor.channel (i);
         const float pan = processor.getAudienceView() ? -ch.pan : ch.pan;
         auto labelRow = col.removeFromTop (16);
@@ -86,7 +97,7 @@ void MixerStrip::paint (juce::Graphics& g)
                                                                    (float) labelRow.getY() + 3.f, 8.f, 8.f),
                                         ch.peakDb);
         g.setColour (drumminator::theme::text());
-        g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+        g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
         g.drawText (drumminator::pieceInfo (i).shortName, labelRow.withTrimmedRight (12), juce::Justification::centred);
         g.setColour (drumminator::theme::textDim());
         g.setFont (juce::Font (juce::FontOptions (9.5f)));
@@ -103,10 +114,23 @@ void MixerStrip::resized()
     drummerButton.setBounds (side.removeFromTop (28).reduced (4, 2));
     audienceButton.setBounds (side.removeFromTop (28).reduced (4, 2));
 
-    const int w = area.getWidth() / drumminator::kPieceCount;
+    const auto visible = processor.visiblePieces();
+    const int count = juce::jmax (1, (int) visible.size());
+    const int w = area.getWidth() / count;
     for (int i = 0; i < channels.size(); ++i)
     {
-        auto col = juce::Rectangle<int> (area.getX() + i * w, area.getY(), w, area.getHeight()).reduced (2, 0);
+        const bool show = drumminator::pieceVisible (processor.getKitConfig(), static_cast<drumminator::Piece> (i));
+        channels[i]->level.setVisible (show);
+        channels[i]->pan.setVisible (show);
+        channels[i]->mute.setVisible (show);
+        channels[i]->solo.setVisible (show);
+        if (! show)
+            continue;
+        int vi = 0;
+        for (int k = 0; k < count; ++k)
+            if (static_cast<int> (visible[static_cast<size_t> (k)]) == i)
+                vi = k;
+        auto col = juce::Rectangle<int> (area.getX() + vi * w, area.getY(), w, area.getHeight()).reduced (2, 0);
         col.removeFromTop (16);
         col.removeFromBottom (14);
         auto buttons = col.removeFromBottom (20);

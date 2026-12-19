@@ -24,4 +24,6 @@ private:
     juce::TextButton loadButton { "Load / Browse" };
     juce::TextButton resetButton { "Reset Default" };
     juce::Label selectedLabel;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::vector<drumminator::Piece> visible;
 };

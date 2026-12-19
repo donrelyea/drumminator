@@ -1,6 +1,55 @@
 # Drumminator
 
 Drumminator v1.0.0 is a live-drumming drum machine for Reason Studios on macOS.
-This branch is a first-pass UI for layout review.
+It ships as a universal VST3, Audio Unit, and Standalone instrument.
 
 Drum samples provided by DrumGizmo.org
+
+## What it does
+
+- Nine metal and rock genres with Verse, Chorus, Breakdown / Bridge, Build,
+  Transition, and Intro / Outro live-drummer patterns, plus three named
+  presets per section (162 patterns).
+- Peart-inspired fill styles: Peart Cascade, Linear Burst, Double-Kick Ramp,
+  Triplet Sweep, and Octoban Run.
+- Smart 2-bar and 4-bar build-to-fill, plus Off / Repeat Cue / Transition Cue /
+  Auto turnarounds.
+- Three kit configs: 4-Tom, Prog 6-Tom, and Maximalist (6 toms + Octoban/Gong).
+- Trimmed MuldjordKit factory samples with per-pad hot-swap loading.
+- Mixer with Level / Pan / Mute / Solo, drummer-audience flip, and hot LEDs.
+- Master FX: Drive, Distortion, Punch, Room, 10-band ISO EQ, and an always-on
+  brickwall limiter.
+- Incoming DAW MIDI takes priority over the internal pattern so dragged clips
+  play back through Drumminator without double-triggering.
+
+## Reason workflow
+
+1. Load Drumminator on an instrument track.
+2. Choose genre, section, kit, bars, and turnaround.
+3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
+4. Hit Play. If the clip sends MIDI back into Drumminator, the header shows
+   **MIDI IN** and the internal pattern is suppressed.
+
+## Build
+
+Needs CMake 3.22+ and a C++17 compiler. JUCE 9.0.6 is fetched at configure time.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+On macOS, CI builds a universal binary:
+
+```bash
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+```
+
+## Licence
+
+Drumminator is licensed under the GNU Affero General Public License, version 3.
+See [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).

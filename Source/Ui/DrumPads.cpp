@@ -5,8 +5,15 @@ DrumPads::DrumPads (DrumminatorProcessor& p) : processor (p)
 {
     loadButton.onClick = [this]
     {
-        processor.loadSamplePlaceholder (processor.getSelectedPiece(), "Custom Hit.wav");
-        refresh();
+        chooser = std::make_unique<juce::FileChooser> ("Load drum sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  auto file = fc.getResult();
+                                  if (file.existsAsFile())
+                                      processor.loadSampleFile (processor.getSelectedPiece(), file);
+                                  refresh();
+                              });
     };
     resetButton.onClick = [this]
     {
@@ -22,6 +29,7 @@ DrumPads::DrumPads (DrumminatorProcessor& p) : processor (p)
 
 void DrumPads::refresh()
 {
+    visible = processor.visiblePieces();
     const auto& info = drumminator::pieceInfo (processor.getSelectedPiece());
     const auto& ch = processor.channel (processor.getSelectedPiece());
     selectedLabel.setText (juce::String (info.name) + "  |  " + ch.sampleName
@@ -35,10 +43,11 @@ juce::Rectangle<int> DrumPads::padBounds (int index) const
     auto area = getLocalBounds().reduced (10, 8);
     area.removeFromTop (22);
     area.removeFromBottom (30);
-    const int cols = 8;
-    const int rows = 2;
+    const int count = juce::jmax (1, (int) visible.size());
+    const int cols = count > 16 ? 10 : 8;
+    const int rows = (count + cols - 1) / cols;
     const int w = area.getWidth() / cols;
-    const int h = area.getHeight() / rows;
+    const int h = area.getHeight() / juce::jmax (1, rows);
     const int col = index % cols;
     const int row = index / cols;
     return { area.getX() + col * w + 3, area.getY() + row * h + 3, w - 6, h - 6 };
@@ -46,9 +55,9 @@ juce::Rectangle<int> DrumPads::padBounds (int index) const
 
 int DrumPads::padIndexAt (juce::Point<int> p) const
 {
-    for (int i = 0; i < drumminator::kPieceCount; ++i)
+    for (int i = 0; i < (int) visible.size(); ++i)
         if (padBounds (i).contains (p))
-            return i;
+            return static_cast<int> (visible[static_cast<size_t> (i)]);
     return -1;
 }
 
@@ -60,11 +69,14 @@ void DrumPads::paint (juce::Graphics& g)
     g.drawText ("DRUM PADS   |   click to audition   |   drop WAV / AIFF / FLAC to swap",
                 12, 8, getWidth() - 24, 16, juce::Justification::centredLeft);
 
-    for (int i = 0; i < drumminator::kPieceCount; ++i)
+    if (visible.empty())
+        visible = processor.visiblePieces();
+    for (int i = 0; i < (int) visible.size(); ++i)
     {
+        const int piece = static_cast<int> (visible[static_cast<size_t> (i)]);
         auto r = padBounds (i).toFloat();
-        const bool selected = i == processor.getSelectedPiece();
-        const auto colour = juce::Colour (drumminator::pieceInfo (i).colour);
+        const bool selected = piece == processor.getSelectedPiece();
+        const auto colour = juce::Colour (drumminator::pieceInfo (piece).colour);
         g.setColour (selected ? colour.withAlpha (0.28f) : drumminator::theme::steelRaised());
         g.fillRoundedRectangle (r, 6.f);
         g.setColour (selected ? colour : drumminator::theme::gunmetal());
@@ -82,7 +94,7 @@ void DrumPads::paint (juce::Graphics& g)
 
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-        g.drawText (drumminator::pieceInfo (i).shortName, r.removeFromBottom (16.f).toNearestInt(),
+        g.drawText (drumminator::pieceInfo (piece).shortName, r.removeFromBottom (16.f).toNearestInt(),
                     juce::Justification::centred);
     }
 }
@@ -120,6 +132,6 @@ void DrumPads::filesDropped (const juce::StringArray& files, int x, int y)
     if (index < 0 || files.isEmpty())
         return;
     processor.setSelectedPiece (index);
-    processor.loadSamplePlaceholder (index, juce::File (files[0]).getFileName());
+    processor.loadSampleFile (index, juce::File (files[0]));
     refresh();
 }

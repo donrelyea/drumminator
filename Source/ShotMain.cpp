@@ -15,11 +15,14 @@ int main (int argc, char** argv)
 
     juce::ScopedJuceInitialiser_GUI gui;
     DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
     processor.setGenre (drumminator::Genre::Metalcore);
     processor.setSection (drumminator::Section::Verse);
     processor.setBars (4);
     processor.setTurnaround (drumminator::Turnaround::Auto);
     processor.setFillChoice (4);
+    processor.setPreset (0);
+    processor.setFillStyle (drumminator::FillStyle::PeartCascade);
     processor.setSelectedPiece (static_cast<int> (drumminator::Piece::Snare));
     processor.setAudienceView (false);
     processor.setEditTool (drumminator::EditTool::Pencil);

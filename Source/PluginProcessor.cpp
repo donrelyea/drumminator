@@ -2,12 +2,45 @@
 #include "PluginEditor.h"
 
 #include <algorithm>
+#include <cmath>
 
 DrumminatorProcessor::DrumminatorProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
     applyDefaultPans();
     rebuildPattern();
+    loadFactorySamples();
+}
+
+void DrumminatorProcessor::loadFactorySamples()
+{
+    if (sampler.loadFactoryFromBinary())
+        return;
+
+    const juce::File candidates[] = {
+        juce::File::getCurrentWorkingDirectory().getChildFile ("Samples"),
+        juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory().getChildFile ("Samples"),
+        juce::File::getSpecialLocation (juce::File::currentApplicationFile).getChildFile ("Contents/Resources/Samples")
+    };
+    for (const auto& folder : candidates)
+        if (folder.isDirectory())
+        {
+            sampler.loadFactoryPack (folder);
+            return;
+        }
+}
+
+void DrumminatorProcessor::prepareToPlay (double sr, int samplesPerBlock)
+{
+    sampleRate = sr > 0.0 ? sr : 44100.0;
+    sampler.prepare (sampleRate, samplesPerBlock);
+    fxChain.prepare (sampleRate, samplesPerBlock);
+    mixBuffer.setSize (2, samplesPerBlock);
+}
+
+void DrumminatorProcessor::releaseResources()
+{
+    sampler.allNotesOff();
 }
 
 bool DrumminatorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -15,10 +48,176 @@ bool DrumminatorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
 }
 
+drumminator::FxParams DrumminatorProcessor::currentFxParams() const
+{
+    drumminator::FxParams p;
+    p.masterBypass = fxState.masterBypass;
+    p.driveOn = fxState.driveOn;
+    p.distOn = fxState.distOn;
+    p.punchOn = fxState.punchOn;
+    p.roomOn = fxState.roomOn;
+    p.eqOn = fxState.eqOn;
+    p.drive = fxState.drive;
+    p.dist = fxState.dist;
+    p.distMix = fxState.distMix;
+    p.punch = fxState.punch;
+    p.room = fxState.room;
+    p.eq = fxState.eq;
+    p.limiterCeilingDb = fxState.limiterCeilingDb;
+    return p;
+}
+
+bool DrumminatorProcessor::anySolo() const
+{
+    for (const auto& ch : channels)
+        if (ch.solo)
+            return true;
+    return false;
+}
+
+void DrumminatorProcessor::triggerPatternRange (double startStep, double endStep, juce::MidiBuffer& midiOut,
+                                                int numSamples, double samplesPerStep)
+{
+    const int steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+    auto wrapped = [steps] (double s)
+    {
+        double x = std::fmod (s, (double) steps);
+        if (x < 0.0)
+            x += steps;
+        return x;
+    };
+
+    const double a = wrapped (startStep);
+    const double b = wrapped (endStep);
+    const bool crossed = endStep - startStep >= (double) steps || b < a;
+
+    for (const auto& lane : pattern.lanes)
+    {
+        const int piece = static_cast<int> (lane.piece);
+        const auto& ch = channel (piece);
+        if (ch.mute || (anySolo() && ! ch.solo))
+            continue;
+        for (const auto& hit : lane.hits)
+        {
+            const double hs = (double) hit.step;
+            const bool inRange = crossed ? (hs >= a || hs < b) : (hs >= a && hs < b);
+            if (! inRange)
+                continue;
+            sampler.trigger (piece, hit.velocity, lane.piece == drumminator::Piece::HiHat && hit.velocity > 100);
+            const int sampleOffset = juce::jlimit (0, juce::jmax (0, numSamples - 1),
+                                                   (int) std::llround ((hs - a) * samplesPerStep));
+            midiOut.addEvent (juce::MidiMessage::noteOn (10, drumminator::pieceInfo (lane.piece).midiNote,
+                                                         (juce::uint8) hit.velocity),
+                              sampleOffset);
+        }
+    }
+}
+
 void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
-    juce::ignoreUnused (midi);
+    juce::ScopedNoDenormals noDenormals;
     buffer.clear();
+    const int numSamples = buffer.getNumSamples();
+    if (mixBuffer.getNumSamples() < numSamples)
+        mixBuffer.setSize (2, numSamples, false, false, true);
+    mixBuffer.clear();
+
+    bool hostIsPlaying = playing.load();
+    double ppq = playhead.load();
+    float currentBpm = bpm.load();
+    if (auto* head = getPlayHead())
+    {
+        if (auto pos = head->getPosition())
+        {
+            hostIsPlaying = pos->getIsPlaying();
+            if (pos->getBpm())
+                currentBpm = (float) *pos->getBpm();
+            if (pos->getPpqPosition())
+                ppq = *pos->getPpqPosition() * (double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator);
+            bpm.store (currentBpm);
+        }
+    }
+    hostPlaying.store (hostIsPlaying);
+
+    bool incoming = false;
+    juce::MidiBuffer outgoing;
+    for (const auto metadata : midi)
+    {
+        const auto msg = metadata.getMessage();
+        if (msg.isNoteOn())
+        {
+            incoming = true;
+            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber());
+            if (piece >= 0)
+            {
+                const auto& ch = channel (piece);
+                if (! ch.mute && (! anySolo() || ch.solo))
+                    sampler.trigger (piece, msg.getVelocity(), msg.getNoteNumber() == 46);
+            }
+        }
+        else if (msg.isNoteOff())
+        {
+            incoming = true;
+        }
+    }
+
+    if (incoming)
+        midiHoldBlocks = 8;
+    else if (midiHoldBlocks > 0)
+        --midiHoldBlocks;
+
+    const bool midiMode = incoming || midiHoldBlocks > 0;
+    midiInActive.store (midiMode);
+
+    const double stepsPerSecond = ((double) currentBpm / 60.0) * ((double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator));
+    const double samplesPerStep = sampleRate / juce::jmax (1.0, stepsPerSecond);
+    const double blockSteps = (double) numSamples / juce::jmax (1.0, samplesPerStep);
+
+    if (! midiMode && hostIsPlaying)
+    {
+        const double start = getPlayHead() != nullptr ? ppq : internalStep;
+        triggerPatternRange (start, start + blockSteps, outgoing, numSamples, samplesPerStep);
+        internalStep = start + blockSteps;
+        playhead.store (std::fmod (internalStep, (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar)));
+    }
+
+    midi.swapWith (outgoing);
+
+    std::array<float, drumminator::kPieceCount> peaks {};
+    std::array<float, drumminator::kPieceCount> levels {};
+    std::array<float, drumminator::kPieceCount> pans {};
+    std::array<bool, drumminator::kPieceCount> mutes {};
+    std::array<bool, drumminator::kPieceCount> solos {};
+    for (int p = 0; p < drumminator::kPieceCount; ++p)
+    {
+        levels[static_cast<size_t> (p)] = channel (p).level;
+        pans[static_cast<size_t> (p)] = channel (p).pan;
+        mutes[static_cast<size_t> (p)] = channel (p).mute;
+        solos[static_cast<size_t> (p)] = channel (p).solo;
+    }
+    sampler.renderMixed (mixBuffer, peaks, levels, pans, mutes, solos, audienceView);
+    for (int p = 0; p < drumminator::kPieceCount; ++p)
+        channel (p).peakDb = drumminator::gainToDb (peaks[static_cast<size_t> (p)]);
+
+    fxChain.process (mixBuffer, currentFxParams());
+    fxState.limiterGrDb = fxChain.limiterGainReductionDb();
+    fxState.limiterActive = fxChain.limiterActive();
+    const auto& bandPeaks = fxChain.eqBandPeaks();
+    for (int i = 0; i < kEqBands; ++i)
+        fxState.eqPeakDb[static_cast<size_t> (i)] = drumminator::gainToDb (bandPeaks[static_cast<size_t> (i)]);
+
+    for (int c = 0; c < buffer.getNumChannels(); ++c)
+        buffer.copyFrom (c, 0, mixBuffer, juce::jmin (c, 1), 0, numSamples);
+}
+
+void DrumminatorProcessor::renderTestBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, bool hostPlay, double ppq)
+{
+    hostPlaying.store (hostPlay);
+    playing.store (hostPlay);
+    playhead.store (ppq);
+    auto* head = getPlayHead();
+    juce::ignoreUnused (head);
+    processBlock (buffer, midi);
 }
 
 juce::AudioProcessorEditor* DrumminatorProcessor::createEditor()
@@ -40,94 +239,87 @@ void DrumminatorProcessor::applyDefaultPans()
 {
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
-        channels[static_cast<size_t> (i)].pan = drumminator::pieceInfo (i).defaultPan;
+        channels[static_cast<size_t> (i)].pan = drumminator::defaultPanFor (kitConfig, static_cast<drumminator::Piece> (i));
         channels[static_cast<size_t> (i)].level = (i == 0 || i == 1) ? 0.88f : 0.76f;
         channels[static_cast<size_t> (i)].sampleName = "MuldjordKit";
         channels[static_cast<size_t> (i)].customSample = false;
+        channels[static_cast<size_t> (i)].customPath.clear();
     }
 }
 
 void DrumminatorProcessor::rebuildPattern()
 {
-    pattern = drumminator::makePreviewPattern (genre, section, bars, turnaround);
-    applySnap();
+    drumminator::GenerateRequest req;
+    req.genre = genre;
+    req.section = section;
+    req.kit = kitConfig;
+    req.preset = preset;
+    req.bars = bars;
+    req.turnaround = turnaround;
+    req.fillBeats = fillChoice;
+    req.fillStyle = fillStyle;
+    req.snap = gridSnap;
+    pattern = drumminator::generatePattern (req);
     undoStack.clear();
     sendChangeMessage();
 }
 
 void DrumminatorProcessor::applySnap()
 {
-    const int steps = drumminator::stepsPerBarForSnap (gridSnap, pattern.numerator, pattern.denominator);
-    drumminator::remapPatternSnap (pattern, steps);
+    drumminator::remapPatternSnap (pattern, drumminator::stepsPerBarForSnap (gridSnap, pattern.numerator, pattern.denominator));
 }
 
-void DrumminatorProcessor::setGenre (drumminator::Genre g)
+void DrumminatorProcessor::setGenre (drumminator::Genre g) { genre = g; rebuildPattern(); }
+void DrumminatorProcessor::setSection (drumminator::Section s) { section = s; rebuildPattern(); }
+void DrumminatorProcessor::setBars (int b) { bars = juce::jlimit (1, 8, b); rebuildPattern(); }
+void DrumminatorProcessor::setTurnaround (drumminator::Turnaround t) { turnaround = t; rebuildPattern(); }
+void DrumminatorProcessor::setFillChoice (int beats) { fillChoice = beats; rebuildPattern(); }
+
+void DrumminatorProcessor::setKitConfig (drumminator::KitConfig config)
 {
-    genre = g;
+    kitConfig = config;
+    applyDefaultPans();
     rebuildPattern();
 }
 
-void DrumminatorProcessor::setSection (drumminator::Section s)
+void DrumminatorProcessor::setPreset (int presetIndex)
 {
-    section = s;
+    preset = juce::jlimit (0, drumminator::kPresetsPerSection - 1, presetIndex);
     rebuildPattern();
 }
 
-void DrumminatorProcessor::setBars (int b)
+void DrumminatorProcessor::setFillStyle (drumminator::FillStyle style)
 {
-    bars = juce::jlimit (1, 8, b);
+    fillStyle = style;
     rebuildPattern();
 }
 
-void DrumminatorProcessor::setTurnaround (drumminator::Turnaround t)
-{
-    turnaround = t;
-    rebuildPattern();
-}
-
-void DrumminatorProcessor::setFillChoice (int beats)
-{
-    fillChoice = beats;
-    sendChangeMessage();
-}
-
-void DrumminatorProcessor::setAudienceView (bool audience)
-{
-    audienceView = audience;
-    sendChangeMessage();
-}
-
+void DrumminatorProcessor::setAudienceView (bool audience) { audienceView = audience; sendChangeMessage(); }
 void DrumminatorProcessor::setSelectedPiece (int index)
 {
     selectedPiece = juce::jlimit (0, drumminator::kPieceCount - 1, index);
     sendChangeMessage();
 }
-
-void DrumminatorProcessor::setChannelLevel (int index, float level)
-{
-    channel (index).level = juce::jlimit (0.f, 1.f, level);
-}
-
-void DrumminatorProcessor::setChannelPan (int index, float pan)
-{
-    channel (index).pan = juce::jlimit (-100.f, 100.f, pan);
-}
-
-void DrumminatorProcessor::setChannelMute (int index, bool mute)
-{
-    channel (index).mute = mute;
-    sendChangeMessage();
-}
-
-void DrumminatorProcessor::setChannelSolo (int index, bool solo)
-{
-    channel (index).solo = solo;
-    sendChangeMessage();
-}
+void DrumminatorProcessor::setChannelLevel (int index, float level) { channel (index).level = juce::jlimit (0.f, 1.f, level); }
+void DrumminatorProcessor::setChannelPan (int index, float pan) { channel (index).pan = juce::jlimit (-100.f, 100.f, pan); }
+void DrumminatorProcessor::setChannelMute (int index, bool mute) { channel (index).mute = mute; sendChangeMessage(); }
+void DrumminatorProcessor::setChannelSolo (int index, bool solo) { channel (index).solo = solo; sendChangeMessage(); }
 
 void DrumminatorProcessor::audition (int index)
 {
     setSelectedPiece (index);
+    sampler.trigger (index, 110, false);
+}
+
+bool DrumminatorProcessor::loadSampleFile (int index, const juce::File& file)
+{
+    if (! sampler.loadCustomSample (index, file))
+        return false;
+    channel (index).customSample = true;
+    channel (index).sampleName = file.getFileName();
+    channel (index).customPath = file.getFullPathName();
+    sendChangeMessage();
+    return true;
 }
 
 void DrumminatorProcessor::loadSamplePlaceholder (int index, const juce::String& name)
@@ -139,45 +331,20 @@ void DrumminatorProcessor::loadSamplePlaceholder (int index, const juce::String&
 
 void DrumminatorProcessor::resetSample (int index)
 {
+    sampler.resetSample (index);
     channel (index).sampleName = "MuldjordKit";
     channel (index).customSample = false;
+    channel (index).customPath.clear();
     sendChangeMessage();
 }
 
-void DrumminatorProcessor::play()
-{
-    playing.store (true);
-    sendChangeMessage();
-}
+void DrumminatorProcessor::play() { playing.store (true); sendChangeMessage(); }
+void DrumminatorProcessor::stop() { playing.store (false); sendChangeMessage(); }
+void DrumminatorProcessor::setBpm (float value) { bpm.store (juce::jlimit (40.f, 240.f, value)); }
+bool DrumminatorProcessor::isStandalone() const { return wrapperType == wrapperType_Standalone; }
 
-void DrumminatorProcessor::stop()
-{
-    playing.store (false);
-    sendChangeMessage();
-}
-
-void DrumminatorProcessor::setBpm (float value)
-{
-    bpm.store (juce::jlimit (40.f, 240.f, value));
-}
-
-bool DrumminatorProcessor::isStandalone() const
-{
-    return wrapperType == wrapperType_Standalone;
-}
-
-void DrumminatorProcessor::setGridSnap (drumminator::GridSnap snap)
-{
-    gridSnap = snap;
-    applySnap();
-    sendChangeMessage();
-}
-
-void DrumminatorProcessor::setEditTool (drumminator::EditTool tool)
-{
-    editTool = tool;
-    sendChangeMessage();
-}
+void DrumminatorProcessor::setGridSnap (drumminator::GridSnap snap) { gridSnap = snap; applySnap(); sendChangeMessage(); }
+void DrumminatorProcessor::setEditTool (drumminator::EditTool tool) { editTool = tool; sendChangeMessage(); }
 
 void DrumminatorProcessor::beginPatternEdit()
 {
@@ -241,7 +408,6 @@ void DrumminatorProcessor::setHitVelocity (int laneIndex, int step, int velocity
         return;
     velocity = juce::jlimit (1, 127, velocity);
     for (auto& hit : lane->hits)
-    {
         if (hit.step == step)
         {
             hit.velocity = velocity;
@@ -249,7 +415,6 @@ void DrumminatorProcessor::setHitVelocity (int laneIndex, int step, int velocity
             sendChangeMessage();
             return;
         }
-    }
 }
 
 void DrumminatorProcessor::setStepVelocity (int step, int velocity)
@@ -257,17 +422,13 @@ void DrumminatorProcessor::setStepVelocity (int step, int velocity)
     velocity = juce::jlimit (1, 127, velocity);
     bool changed = false;
     for (auto& lane : pattern.lanes)
-    {
         for (auto& hit : lane.hits)
-        {
             if (hit.step == step)
             {
                 hit.velocity = velocity;
                 hit.ghost = velocity <= 45;
                 changed = true;
             }
-        }
-    }
     if (changed)
         sendChangeMessage();
 }
@@ -292,17 +453,15 @@ void DrumminatorProcessor::undoPattern()
 void DrumminatorProcessor::resetPattern()
 {
     beginPatternEdit();
-    pattern = drumminator::makePreviewPattern (genre, section, bars, turnaround);
-    applySnap();
-    sendChangeMessage();
+    rebuildPattern();
 }
 
 void DrumminatorProcessor::applyPreviewMetering()
 {
     for (auto& ch : channels)
         ch.peakDb = -28.f;
-    channel (static_cast<int> (drumminator::Piece::Kick)).peakDb = -2.4f;
-    channel (static_cast<int> (drumminator::Piece::Snare)).peakDb = -1.2f;
+    channel ((int) drumminator::Piece::Kick).peakDb = -2.4f;
+    channel ((int) drumminator::Piece::Snare).peakDb = -1.2f;
     fxState.eqPeakDb = { -22.f, -2.1f, -18.f, -24.f, -20.f, -16.f, -1.6f, -19.f, -23.f, -26.f };
     fxState.limiterCeilingDb = -0.3f;
     fxState.limiterGrDb = 1.8f;
@@ -315,12 +474,86 @@ void DrumminatorProcessor::setLimiterCeilingDb (float db)
     sendChangeMessage();
 }
 
-juce::File DrumminatorProcessor::writeTempMidiFile (const juce::String& part) const
+juce::File DrumminatorProcessor::writeTempMidiFile (drumminator::ExportPart part) const
 {
     auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                    .getChildFile ("Drumminator-" + part + ".mid");
-    file.replaceWithText ("MIDI");
+                    .getChildFile ("Drumminator-" + juce::String ((int) part) + ".mid");
+    drumminator::writePatternMidiFile (pattern, bpm.load(), part, file);
     return file;
+}
+
+juce::File DrumminatorProcessor::writeTempMidiFile (const juce::String& part) const
+{
+    if (part == "loop")
+        return writeTempMidiFile (drumminator::ExportPart::Loop);
+    if (part == "fill")
+        return writeTempMidiFile (drumminator::ExportPart::Fill);
+    return writeTempMidiFile (drumminator::ExportPart::Pattern);
+}
+
+void DrumminatorProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    juce::ValueTree state ("Drumminator");
+    state.setProperty ("genre", (int) genre, nullptr);
+    state.setProperty ("section", (int) section, nullptr);
+    state.setProperty ("kit", (int) kitConfig, nullptr);
+    state.setProperty ("preset", preset, nullptr);
+    state.setProperty ("bars", bars, nullptr);
+    state.setProperty ("fillStyle", (int) fillStyle, nullptr);
+    state.setProperty ("turnaround", (int) turnaround, nullptr);
+    state.setProperty ("fill", fillChoice, nullptr);
+    state.setProperty ("audience", audienceView, nullptr);
+    state.setProperty ("snap", (int) gridSnap, nullptr);
+    state.setProperty ("ceiling", fxState.limiterCeilingDb, nullptr);
+    state.setProperty ("masterBypass", fxState.masterBypass, nullptr);
+    for (int i = 0; i < drumminator::kPieceCount; ++i)
+    {
+        juce::ValueTree ch ("Channel");
+        ch.setProperty ("i", i, nullptr);
+        ch.setProperty ("level", channels[static_cast<size_t> (i)].level, nullptr);
+        ch.setProperty ("pan", channels[static_cast<size_t> (i)].pan, nullptr);
+        ch.setProperty ("mute", channels[static_cast<size_t> (i)].mute, nullptr);
+        ch.setProperty ("solo", channels[static_cast<size_t> (i)].solo, nullptr);
+        ch.setProperty ("path", channels[static_cast<size_t> (i)].customPath, nullptr);
+        state.appendChild (ch, nullptr);
+    }
+    juce::MemoryOutputStream stream (destData, false);
+    state.writeToStream (stream);
+}
+
+void DrumminatorProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    auto tree = juce::ValueTree::readFromData (data, (size_t) sizeInBytes);
+    if (! tree.isValid())
+        return;
+    genre = static_cast<drumminator::Genre> ((int) tree.getProperty ("genre", 0));
+    section = static_cast<drumminator::Section> ((int) tree.getProperty ("section", 0));
+    kitConfig = static_cast<drumminator::KitConfig> ((int) tree.getProperty ("kit", 0));
+    preset = (int) tree.getProperty ("preset", 0);
+    fillStyle = static_cast<drumminator::FillStyle> ((int) tree.getProperty ("fillStyle", 0));
+    bars = (int) tree.getProperty ("bars", 4);
+    turnaround = static_cast<drumminator::Turnaround> ((int) tree.getProperty ("turnaround", 3));
+    fillChoice = (int) tree.getProperty ("fill", 4);
+    audienceView = (bool) tree.getProperty ("audience", false);
+    gridSnap = static_cast<drumminator::GridSnap> ((int) tree.getProperty ("snap", 0));
+    fxState.limiterCeilingDb = (float) tree.getProperty ("ceiling", -0.3f);
+    fxState.masterBypass = (bool) tree.getProperty ("masterBypass", false);
+    applyDefaultPans();
+    for (int i = 0; i < tree.getNumChildren(); ++i)
+    {
+        auto ch = tree.getChild (i);
+        const int index = (int) ch.getProperty ("i", -1);
+        if (index < 0 || index >= drumminator::kPieceCount)
+            continue;
+        channel (index).level = (float) ch.getProperty ("level", 0.8f);
+        channel (index).pan = (float) ch.getProperty ("pan", 0.f);
+        channel (index).mute = (bool) ch.getProperty ("mute", false);
+        channel (index).solo = (bool) ch.getProperty ("solo", false);
+        const auto path = ch.getProperty ("path").toString();
+        if (path.isNotEmpty())
+            loadSampleFile (index, juce::File (path));
+    }
+    rebuildPattern();
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
