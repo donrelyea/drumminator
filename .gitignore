@@ -1,0 +1,16 @@
+build/
+build-*/
+cmake-build-*/
+.cache/
+.DS_Store
+*.user
+compile_commands.json
+.idea/
+.vscode/
+dist/
+dist-plugins/
+dist-standalone/
+*.zip
+*.p12
+*.p8
+AuthKey*.p8
