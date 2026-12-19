@@ -65,6 +65,15 @@ jobs:
           cp README.md CREDITS.md LICENSE dist-plugins/
           cp README.md CREDITS.md LICENSE dist-standalone/
 
+      - name: Ad-hoc sign macOS bundles
+        run: |
+          codesign --force --deep --sign - dist-plugins/Drumminator.vst3
+          codesign --force --deep --sign - dist-plugins/Drumminator.component
+          codesign --force --deep --sign - dist-standalone/Drumminator.app
+          codesign --verify --deep --strict dist-plugins/Drumminator.vst3
+          codesign --verify --deep --strict dist-plugins/Drumminator.component
+          codesign --verify --deep --strict dist-standalone/Drumminator.app
+
       - name: Zip artifacts
         run: |
           (cd dist-plugins && zip -r -q -y ../Drumminator-VST3-AU-macOS.zip .)
