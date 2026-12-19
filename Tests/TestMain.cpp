@@ -39,6 +39,159 @@ float peakOf (const juce::AudioBuffer<float>& buffer)
     return peak;
 }
 
+int countNoteOns (const juce::MidiBuffer& midi)
+{
+    int notes = 0;
+    for (const auto metadata : midi)
+        if (metadata.getMessage().isNoteOn())
+            ++notes;
+    return notes;
+}
+
+class FakePlayHead : public juce::AudioPlayHead
+{
+public:
+    bool playing = false;
+    bool providePpq = false;
+    bool provideBpm = false;
+    bool standaloneLike = false;
+    double ppq = 0.0;
+    double bpm = 120.0;
+
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        if (standaloneLike)
+        {
+            info.setTimeInSamples (0);
+            info.setTimeInSeconds (0.0);
+        }
+        if (providePpq)
+            info.setPpqPosition (ppq);
+        if (provideBpm)
+            info.setBpm (bpm);
+        return info;
+    }
+};
+
+void testStandalonePatternPlayback()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    processor.setBpm (148.f);
+    processor.setBars (4);
+
+    expect (processor.getPlayHead() == nullptr, "standalone test has no playhead");
+    expect (! processor.getPlaying(), "standalone starts stopped");
+    expect (processor.getPlayheadStep() == 0.0, "standalone playhead starts at 0");
+
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.processBlock (audio, midi);
+    expect (countNoteOns (midi) == 0, "stopped standalone emits no pattern notes");
+    expect (processor.getPlayheadStep() == 0.0, "stopped standalone playhead stays put");
+
+    processor.play();
+    expect (processor.getPlaying(), "play starts internal transport");
+
+    const auto pattern = processor.getPattern();
+    const int patternSteps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+    const int barSteps = juce::jmax (1, pattern.stepsPerBar);
+    int totalNotes = 0;
+    bool advanced = false;
+    bool crossedBar = false;
+    bool wrapped = false;
+    double previous = processor.getPlayheadStep();
+
+    const double stepsPerSecond = (148.0 / 60.0) * ((double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator));
+    const double samplesPerStep = 44100.0 / juce::jmax (1.0, stepsPerSecond);
+    const int blocksToLoop = (int) std::ceil ((patternSteps + 2) * samplesPerStep / 512.0) + 4;
+
+    for (int i = 0; i < blocksToLoop; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        totalNotes += countNoteOns (midi);
+        const double head = processor.getPlayheadStep();
+        expect (head >= 0.0 && head < (double) patternSteps, "standalone playhead stays inside the pattern");
+        if (head > previous + 1.0e-9)
+            advanced = true;
+        if (head >= (double) barSteps)
+            crossedBar = true;
+        if (head + 1.0e-6 < previous)
+            wrapped = true;
+        previous = head;
+        expect (finiteBuffer (audio), "standalone playback finite");
+    }
+
+    expect (totalNotes > 0, "standalone play triggers pattern notes");
+    expect (advanced, "standalone play advances the playhead");
+    expect (crossedBar, "standalone playhead crosses the first bar");
+    expect (wrapped, "standalone playhead wraps the pattern");
+    expect (peakOf (audio) > 0.0001f || totalNotes > 0, "standalone play produces audible pattern output");
+
+    processor.stop();
+    expect (! processor.getPlaying(), "stop clears internal transport");
+    expect (processor.getPlayheadStep() == 0.0, "stop rewinds the playhead");
+
+    int notesAfterStop = 0;
+    for (int i = 0; i < 8; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        notesAfterStop += countNoteOns (midi);
+        expect (processor.getPlayheadStep() == 0.0, "stopped playhead remains rewound");
+    }
+    expect (notesAfterStop == 0, "stop silences pattern notes");
+}
+
+void testHostStoppedInternalPlayAndMidiPriority()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    processor.setBpm (148.f);
+
+    FakePlayHead playHead;
+    playHead.standaloneLike = true;
+    processor.setPlayHead (&playHead);
+
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.play();
+    processor.processBlock (audio, midi);
+    expect (countNoteOns (midi) > 0, "plugin play auditions while host playhead is stopped");
+    expect (processor.getPlayheadStep() > 0.0, "plugin play advances while host playhead is stopped");
+    expect (! processor.getHostPlaying(), "stopped host playhead is not treated as host transport");
+
+    playHead.playing = true;
+    playHead.standaloneLike = false;
+    playHead.providePpq = true;
+    playHead.provideBpm = true;
+    playHead.bpm = 100.0;
+    playHead.ppq = 4.0; // start of bar 2 in 4/4
+    processor.stop();
+    midi.clear();
+    processor.processBlock (audio, midi);
+    expect (processor.getHostPlaying(), "running host transport is followed");
+    expect (std::abs (processor.getBpm() - 100.f) < 0.01f, "running host sets tempo");
+    const double expectedHostStep = 4.0 * (double) processor.getPattern().stepsPerBar
+                                    / (double) juce::jmax (1, processor.getPattern().numerator);
+    expect (processor.getPlayheadStep() > expectedHostStep, "host transport advances from DAW ppq");
+
+    playHead.playing = false;
+    processor.play();
+    juce::MidiBuffer incoming;
+    incoming.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, incoming);
+    expect (processor.getMidiInActive(), "incoming MIDI takes priority over internal play");
+    expect (countNoteOns (incoming) == 0, "incoming MIDI suppresses internal pattern notes");
+
+    processor.setPlayHead (nullptr);
+}
+
 } // namespace
 
 int main()
@@ -239,6 +392,9 @@ int main()
 
     processor.setKitConfig (drumminator::KitConfig::Maximalist);
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
+
+    testStandalonePatternPlayback();
+    testHostStoppedInternalPlayAndMidiPriority();
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";

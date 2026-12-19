@@ -272,6 +272,7 @@ void DrumminatorEditor::timerCallback()
     sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
     sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
                                                              : drumminator::theme::textDim());
+    if (grid) grid->refresh();
     if (mixer) mixer->refresh();
     if (fx) fx->refresh();
 }

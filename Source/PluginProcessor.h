@@ -181,6 +181,7 @@ private:
     std::atomic<bool> playing { false };
     std::atomic<bool> hostPlaying { false };
     std::atomic<bool> midiInActive { false };
+    std::atomic<bool> pendingRewind { false };
     std::atomic<float> bpm { 148.f };
     std::atomic<double> playhead { 0.0 };
     int midiHoldBlocks = 0;

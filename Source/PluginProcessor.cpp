@@ -122,22 +122,41 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         mixBuffer.setSize (2, numSamples, false, false, true);
     mixBuffer.clear();
 
-    bool hostIsPlaying = playing.load();
-    double ppq = playhead.load();
+    // JUCE Standalone installs a playhead that reports isPlaying=false and
+    // provides neither BPM nor PPQ. DAWs also report stopped while the user
+    // auditions with the plugin Play button. Follow the host clock only while
+    // the host transport is actually running.
+    bool hostIsPlaying = false;
+    bool followHostClock = false;
+    double hostStep = internalStep;
     float currentBpm = bpm.load();
     if (auto* head = getPlayHead())
     {
         if (auto pos = head->getPosition())
         {
             hostIsPlaying = pos->getIsPlaying();
-            if (pos->getBpm())
-                currentBpm = (float) *pos->getBpm();
-            if (pos->getPpqPosition())
-                ppq = *pos->getPpqPosition() * (double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator);
-            bpm.store (currentBpm);
+            if (hostIsPlaying)
+            {
+                if (auto hostBpm = pos->getBpm())
+                    currentBpm = (float) *hostBpm;
+                if (auto ppqPosition = pos->getPpqPosition())
+                {
+                    followHostClock = true;
+                    hostStep = *ppqPosition * (double) pattern.stepsPerBar
+                               / (double) juce::jmax (1, pattern.numerator);
+                }
+                bpm.store (currentBpm);
+            }
         }
     }
     hostPlaying.store (hostIsPlaying);
+
+    const bool transportRunning = hostIsPlaying || playing.load();
+    if (! hostIsPlaying && pendingRewind.exchange (false))
+    {
+        internalStep = 0.0;
+        playhead.store (0.0);
+    }
 
     bool incoming = false;
     juce::MidiBuffer outgoing;
@@ -173,12 +192,15 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const double samplesPerStep = sampleRate / juce::jmax (1.0, stepsPerSecond);
     const double blockSteps = (double) numSamples / juce::jmax (1.0, samplesPerStep);
 
-    if (! midiMode && hostIsPlaying)
+    if (! midiMode && transportRunning)
     {
-        const double start = getPlayHead() != nullptr ? ppq : internalStep;
+        const double start = followHostClock ? hostStep : internalStep;
         triggerPatternRange (start, start + blockSteps, outgoing, numSamples, samplesPerStep);
+        const double patternSteps = (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar);
         internalStep = start + blockSteps;
-        playhead.store (std::fmod (internalStep, (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar)));
+        if (! followHostClock)
+            internalStep = std::fmod (internalStep, patternSteps);
+        playhead.store (std::fmod (internalStep, patternSteps));
     }
 
     midi.swapWith (outgoing);
@@ -214,9 +236,9 @@ void DrumminatorProcessor::renderTestBlock (juce::AudioBuffer<float>& buffer, ju
 {
     hostPlaying.store (hostPlay);
     playing.store (hostPlay);
+    internalStep = ppq;
     playhead.store (ppq);
-    auto* head = getPlayHead();
-    juce::ignoreUnused (head);
+    pendingRewind.store (false);
     processBlock (buffer, midi);
 }
 
@@ -338,8 +360,19 @@ void DrumminatorProcessor::resetSample (int index)
     sendChangeMessage();
 }
 
-void DrumminatorProcessor::play() { playing.store (true); sendChangeMessage(); }
-void DrumminatorProcessor::stop() { playing.store (false); sendChangeMessage(); }
+void DrumminatorProcessor::play()
+{
+    playing.store (true);
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::stop()
+{
+    playing.store (false);
+    pendingRewind.store (true);
+    playhead.store (0.0);
+    sendChangeMessage();
+}
 void DrumminatorProcessor::setBpm (float value) { bpm.store (juce::jlimit (40.f, 240.f, value)); }
 bool DrumminatorProcessor::isStandalone() const { return wrapperType == wrapperType_Standalone; }
 
