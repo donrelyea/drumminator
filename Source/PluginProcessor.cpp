@@ -44,6 +44,11 @@ DrumminatorProcessor::DrumminatorProcessor()
     masterMuteParam = new juce::AudioParameterBool (juce::ParameterID { "masterMute", 1 },
                                                    "Master Mute", false);
     addParameter (masterMuteParam);
+    sourceModeParam = new juce::AudioParameterChoice (juce::ParameterID { "sourceMode", 1 },
+                                                     "Source Mode",
+                                                     juce::StringArray { "AUTO", "MIDI", "PAT" },
+                                                     0);
+    addParameter (sourceModeParam);
     applyDefaultPans();
     rebuildPattern();
     loadFactorySamples();
@@ -76,6 +81,12 @@ void DrumminatorProcessor::prepareToPlay (double sr, int samplesPerBlock)
     for (auto& piece : pieceBuffers)
         piece.setSize (2, samplesPerBlock);
     muteGain = getMasterMute() ? 0.f : 1.f;
+    midiPlaybackLatch = false;
+    lastHostPlaying = false;
+    lastHadPpq = false;
+    lastHostPpq = 0.0;
+    midiHoldSamples = 0;
+    midiInActive.store (false);
 }
 
 void DrumminatorProcessor::releaseResources()
@@ -184,6 +195,8 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     // the host transport is actually running.
     bool hostIsPlaying = false;
     bool followHostClock = false;
+    bool haveHostPpq = false;
+    double hostPpq = 0.0;
     double hostStep = internalStep;
     float currentBpm = bpm.load();
     if (auto* head = getPlayHead())
@@ -198,7 +211,9 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 if (auto ppqPosition = pos->getPpqPosition())
                 {
                     followHostClock = true;
-                    hostStep = *ppqPosition * (double) pattern.stepsPerBar
+                    haveHostPpq = true;
+                    hostPpq = *ppqPosition;
+                    hostStep = hostPpq * (double) pattern.stepsPerBar
                                / (double) juce::jmax (1, pattern.numerator);
                 }
                 bpm.store (currentBpm);
@@ -237,22 +252,56 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
     }
 
-    if (incoming)
-        midiHoldBlocks = 8;
-    else if (midiHoldBlocks > 0)
-        --midiHoldBlocks;
+    const bool hostJustStopped = lastHostPlaying && ! hostIsPlaying;
+    bool playheadJumped = false;
+    if (hostIsPlaying && haveHostPpq && lastHadPpq && lastHostPlaying)
+    {
+        const double expectedAdvance = ((double) numSamples / juce::jmax (1.0, sampleRate))
+                                       * ((double) currentBpm / 60.0);
+        if (hostPpq + 1.0e-4 < lastHostPpq)
+            playheadJumped = true;
+        else if (std::abs (hostPpq - (lastHostPpq + expectedAdvance)) > juce::jmax (0.5, expectedAdvance * 4.0))
+            playheadJumped = true;
+    }
 
-    const bool midiMode = incoming || midiHoldBlocks > 0;
-    midiInActive.store (midiMode);
+    if (hostJustStopped || playheadJumped || (! lastHostPlaying && hostIsPlaying))
+        midiPlaybackLatch = false;
+    if (hostJustStopped)
+        midiHoldSamples = 0;
+
+    const int liveHoldSamples = juce::jmax (1, (int) std::llround (1.5 * sampleRate));
+    if (incoming)
+    {
+        midiHoldSamples = liveHoldSamples;
+        if (hostIsPlaying)
+            midiPlaybackLatch = true;
+    }
+    else if (! hostIsPlaying && midiHoldSamples > 0)
+    {
+        midiHoldSamples = juce::jmax (0, midiHoldSamples - numSamples);
+    }
+
+    const bool midiFollow = hostIsPlaying ? midiPlaybackLatch
+                                          : (incoming || midiHoldSamples > 0);
+    midiInActive.store (midiFollow);
+
+    lastHostPlaying = hostIsPlaying;
+    lastHadPpq = haveHostPpq;
+    if (haveHostPpq)
+        lastHostPpq = hostPpq;
+
+    const auto sourceMode = getSourceMode();
+    const bool suppressInternal = sourceMode == SourceMode::Midi
+                                  || (sourceMode == SourceMode::Auto && midiFollow);
 
     const double stepsPerSecond = ((double) currentBpm / 60.0) * ((double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator));
     const double samplesPerStep = sampleRate / juce::jmax (1.0, stepsPerSecond);
     const double blockSteps = (double) numSamples / juce::jmax (1.0, samplesPerStep);
 
-    if (! midiMode && transportRunning)
+    if (transportRunning)
     {
         const double start = followHostClock ? hostStep : internalStep;
-        if (! masterMuted)
+        if (! suppressInternal && ! masterMuted)
             triggerPatternRange (start, start + blockSteps, outgoing, numSamples, samplesPerStep);
         const double patternSteps = (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar);
         internalStep = start + blockSteps;
@@ -480,6 +529,22 @@ void DrumminatorProcessor::setMasterMute (bool muted)
     sendChangeMessage();
 }
 
+SourceMode DrumminatorProcessor::getSourceMode() const
+{
+    if (sourceModeParam == nullptr)
+        return SourceMode::Auto;
+    return static_cast<SourceMode> (juce::jlimit (0, 2, sourceModeParam->getIndex()));
+}
+
+void DrumminatorProcessor::setSourceMode (SourceMode mode)
+{
+    if (sourceModeParam == nullptr)
+        return;
+    const int index = juce::jlimit (0, 2, static_cast<int> (mode));
+    sourceModeParam->setValueNotifyingHost (sourceModeParam->convertTo0to1 ((float) index));
+    sendChangeMessage();
+}
+
 void DrumminatorProcessor::setUiFocusMode (UiFocusMode mode)
 {
     if (uiFocusMode == mode)
@@ -658,6 +723,7 @@ void DrumminatorProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("ceiling", fxState.limiterCeilingDb, nullptr);
     state.setProperty ("masterBypass", fxState.masterBypass, nullptr);
     state.setProperty ("masterMute", getMasterMute(), nullptr);
+    state.setProperty ("sourceMode", (int) getSourceMode(), nullptr);
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
         juce::ValueTree ch ("Channel");
@@ -691,6 +757,7 @@ void DrumminatorProcessor::setStateInformation (const void* data, int sizeInByte
     fxState.limiterCeilingDb = (float) tree.getProperty ("ceiling", -0.3f);
     fxState.masterBypass = (bool) tree.getProperty ("masterBypass", false);
     setMasterMute ((bool) tree.getProperty ("masterMute", false));
+    setSourceMode (static_cast<SourceMode> (juce::jlimit (0, 2, (int) tree.getProperty ("sourceMode", 0))));
     applyDefaultPans();
     for (int i = 0; i < tree.getNumChildren(); ++i)
     {
