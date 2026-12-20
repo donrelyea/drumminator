@@ -68,6 +68,8 @@ set(DRUMMINATOR_UI
     Source/Ui/DrumPads.cpp
     Source/Ui/MixerStrip.cpp
     Source/Ui/FxRack.cpp
+    Source/Ui/OutputLegend.cpp
+    Source/Ui/OutputLegendOverlay.cpp
     Source/Ui/WindowPlacement.cpp
     Source/Ui/WindowRecovery.cpp)
 

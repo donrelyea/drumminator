@@ -106,7 +106,13 @@ void DrumminatorEditor::buildControls()
         processor.sendChangeMessage();
     };
     aboutButton.onClick = [this] { showAbout(); };
-    add (playButton); add (stopButton); add (muteButton); add (aboutButton);
+    outsButton.onClick = [this] { showOutputLegend(); };
+    playButton.setComponentID ("playButton");
+    stopButton.setComponentID ("stopButton");
+    muteButton.setComponentID ("muteButton");
+    outsButton.setComponentID ("outsButton");
+    aboutButton.setComponentID ("aboutButton");
+    add (playButton); add (stopButton); add (muteButton); add (outsButton); add (aboutButton);
 
     bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 18);
@@ -210,6 +216,8 @@ void DrumminatorEditor::refresh()
     if (mixer) mixer->refresh();
     if (fx) fx->refresh();
     if (mixer) mixer->resized();
+    if (outputLegend != nullptr && outputLegend->isVisible())
+        outputLegend->refresh();
     resized();
 }
 
@@ -246,6 +254,9 @@ void DrumminatorEditor::resized()
     bpmSlider.setBounds (header.removeFromLeft (150).reduced (2, 10));
     sourceLabel.setBounds (header.removeFromLeft (78).reduced (2, 8));
     aboutButton.setBounds (header.removeFromRight (72).reduced (2, 6));
+    outsButton.setBounds (header.removeFromRight (68).reduced (2, 6));
+    if (outputLegend != nullptr && outputLegend->isVisible())
+        outputLegend->setBounds (getLocalBounds());
 
     auto tools = r.removeFromTop (46).reduced (10, 8);
     genreBox.setBounds (tools.removeFromLeft (128).reduced (2, 0));
@@ -309,6 +320,39 @@ void DrumminatorEditor::showAbout()
                                             "Live-drumming drum machine for Reason Studios on macOS.\n\n"
                                             "Drum samples provided by DrumGizmo.org\n"
                                             "MuldjordKit by Lars Muldjord, CC BY 4.0.");
+}
+
+void DrumminatorEditor::showOutputLegend()
+{
+    if (outputLegend == nullptr)
+    {
+        outputLegend = std::make_unique<OutputLegendOverlay> (processor);
+        outputLegend->onDismiss = [this] { hideOutputLegend(); };
+        addChildComponent (*outputLegend);
+    }
+    outputLegend->refresh();
+    outputLegend->setBounds (getLocalBounds());
+    outputLegend->setVisible (true);
+    outputLegend->toFront (true);
+    outputLegend->grabKeyboardFocus();
+}
+
+void DrumminatorEditor::hideOutputLegend()
+{
+    if (outputLegend == nullptr)
+        return;
+    outputLegend->setVisible (false);
+    grabKeyboardFocus();
+}
+
+bool DrumminatorEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey && outputLegend != nullptr && outputLegend->isVisible())
+    {
+        hideOutputLegend();
+        return true;
+    }
+    return false;
 }
 
 void DrumminatorEditor::changeListenerCallback (juce::ChangeBroadcaster*)

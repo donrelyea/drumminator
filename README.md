@@ -20,6 +20,7 @@ Drum samples provided by DrumGizmo.org
   flip, and hot LEDs.
 - MAX / MIN focus mode for the Note Lane, Mixer, and FX Rack so one zone can fill
   the window while the others collapse without hiding mute, solo, bypass, or LEDs.
+- **OUTS** back-panel legend mapping Main Out and each aux stereo pair.
 - Master FX: Drive, Distortion, Punch, Room, 10-band ISO EQ, and an always-on
   brickwall limiter, with dB readouts on the EQ and limiter ceiling.
 - DAW-automatable **Master Mute** for Reason control-lane dropouts. The MUTE
@@ -37,6 +38,9 @@ Drum samples provided by DrumGizmo.org
 3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
 4. Hit Play. If the clip sends MIDI back into Drumminator, the header shows
    **MIDI IN** and the internal pattern is suppressed.
+5. Open **OUTS** for the back-panel map of Out 1–2 (Main Mix) and each aux
+   stereo pair. Aux jacks run in parallel with Main Mix for sidechain or
+   separate mixer channels.
 
 ## Build
 
