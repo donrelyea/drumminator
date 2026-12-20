@@ -4,8 +4,17 @@
 #include <algorithm>
 #include <cmath>
 
+DrumminatorProcessor::BusesProperties DrumminatorProcessor::createBuses()
+{
+    auto buses = BusesProperties().withOutput ("Main Mix", juce::AudioChannelSet::stereo(), true);
+    for (int i = 0; i < drumminator::kPieceCount; ++i)
+        buses = buses.withOutput (drumminator::pieceInfo (i).name,
+                                  juce::AudioChannelSet::stereo(), false);
+    return buses;
+}
+
 DrumminatorProcessor::DrumminatorProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+    : AudioProcessor (createBuses())
 {
     applyDefaultPans();
     rebuildPattern();
@@ -36,6 +45,8 @@ void DrumminatorProcessor::prepareToPlay (double sr, int samplesPerBlock)
     sampler.prepare (sampleRate, samplesPerBlock);
     fxChain.prepare (sampleRate, samplesPerBlock);
     mixBuffer.setSize (2, samplesPerBlock);
+    for (auto& piece : pieceBuffers)
+        piece.setSize (2, samplesPerBlock);
 }
 
 void DrumminatorProcessor::releaseResources()
@@ -45,7 +56,31 @@ void DrumminatorProcessor::releaseResources()
 
 bool DrumminatorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if (! layouts.inputBuses.isEmpty() && ! layouts.getMainInputChannelSet().isDisabled())
+        return false;
+    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+        return false;
+    if (layouts.outputBuses.size() < 1)
+        return false;
+
+    for (int i = 1; i < layouts.outputBuses.size(); ++i)
+    {
+        const auto& set = layouts.outputBuses.getReference (i);
+        if (set.isDisabled()
+            || set == juce::AudioChannelSet::mono()
+            || set == juce::AudioChannelSet::stereo())
+            continue;
+        return false;
+    }
+    return true;
+}
+
+bool DrumminatorProcessor::enableAuxOutputsForTest()
+{
+    auto layout = getBusesLayout();
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        layout.outputBuses.getReference (i) = juce::AudioChannelSet::stereo();
+    return setBusesLayout (layout);
 }
 
 drumminator::FxParams DrumminatorProcessor::currentFxParams() const
@@ -195,7 +230,16 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         mutes[static_cast<size_t> (p)] = channel (p).mute;
         solos[static_cast<size_t> (p)] = channel (p).solo;
     }
-    sampler.renderMixed (mixBuffer, peaks, levels, pans, mutes, solos, audienceView);
+    if (mixBuffer.getNumSamples() < numSamples)
+        mixBuffer.setSize (2, numSamples, false, false, true);
+    for (auto& piece : pieceBuffers)
+    {
+        if (piece.getNumSamples() < numSamples)
+            piece.setSize (2, numSamples, false, false, true);
+        piece.clear();
+    }
+
+    sampler.renderMixed (mixBuffer, peaks, levels, pans, mutes, solos, audienceView, &pieceBuffers);
     for (int p = 0; p < drumminator::kPieceCount; ++p)
         channel (p).peakDb = drumminator::gainToDb (peaks[static_cast<size_t> (p)]);
 
@@ -206,8 +250,54 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int i = 0; i < kEqBands; ++i)
         fxState.eqPeakDb[static_cast<size_t> (i)] = drumminator::gainToDb (bandPeaks[static_cast<size_t> (i)]);
 
-    for (int c = 0; c < buffer.getNumChannels(); ++c)
+    copyMainMixToBuffer (buffer, numSamples);
+    copyAuxBusesToBuffer (buffer, numSamples);
+}
+
+void DrumminatorProcessor::copyMainMixToBuffer (juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    const int mainChans = juce::jmin (2, buffer.getNumChannels());
+    for (int c = 0; c < mainChans; ++c)
         buffer.copyFrom (c, 0, mixBuffer, juce::jmin (c, 1), 0, numSamples);
+}
+
+void DrumminatorProcessor::copyAuxBusesToBuffer (juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    int channel = 2;
+    const int busCount = juce::jmin (getBusCount (false), drumminator::kPieceCount + 1);
+    for (int busIndex = 1; busIndex < busCount; ++busIndex)
+    {
+        auto* bus = getBus (false, busIndex);
+        if (bus == nullptr || ! bus->isEnabled())
+            continue;
+
+        const int busChans = bus->getNumberOfChannels();
+        if (busChans <= 0 || channel >= buffer.getNumChannels())
+        {
+            channel += juce::jmax (0, busChans);
+            continue;
+        }
+
+        const auto& src = pieceBuffers[static_cast<size_t> (busIndex - 1)];
+        if (busChans == 1)
+        {
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float left = src.getSample (0, i);
+                const float right = src.getNumChannels() > 1 ? src.getSample (1, i) : left;
+                buffer.setSample (channel, i, 0.5f * (left + right));
+            }
+        }
+        else
+        {
+            const int copyChans = juce::jmin (2, busChans, buffer.getNumChannels() - channel);
+            for (int c = 0; c < copyChans; ++c)
+                buffer.copyFrom (channel + c, 0, src, juce::jmin (c, src.getNumChannels() - 1), 0, numSamples);
+            for (int c = 2; c < busChans && channel + c < buffer.getNumChannels(); ++c)
+                buffer.clear (channel + c, 0, numSamples);
+        }
+        channel += busChans;
+    }
 }
 
 void DrumminatorProcessor::renderTestBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi, bool hostPlay, double ppq)

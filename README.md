@@ -17,6 +17,7 @@ Drum samples provided by DrumGizmo.org
 - Three kit configs: 4-Tom, Prog 6-Tom, and Maximalist (6 toms + Octoban/Gong).
 - Trimmed MuldjordKit factory samples with per-pad hot-swap loading.
 - Mixer with Level / Pan / Mute / Solo, drummer-audience flip, and hot LEDs.
+- Stereo Main Mix plus optional per-piece aux outs, with an **OUTS** back-panel legend.
 - Master FX: Drive, Distortion, Punch, Room, 10-band ISO EQ, and an always-on
   brickwall limiter.
 - Incoming DAW MIDI takes priority over the internal pattern so dragged clips
@@ -29,6 +30,9 @@ Drum samples provided by DrumGizmo.org
 3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
 4. Hit Play. If the clip sends MIDI back into Drumminator, the header shows
    **MIDI IN** and the internal pattern is suppressed.
+5. Open **OUTS** for the back-panel map of Out 1–2 (Main Mix) and each aux
+   stereo pair. Aux jacks run in parallel with Main Mix for sidechain or
+   separate mixer channels.
 
 ## Build
 

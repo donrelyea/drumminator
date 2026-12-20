@@ -3,7 +3,9 @@
 #include "Engine/MidiExport.h"
 #include "Engine/Pattern.h"
 #include "Engine/Sampler.h"
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "Ui/OutputLegend.h"
 
 #include <cmath>
 #include <iostream>
@@ -20,6 +22,16 @@ void expect (bool cond, const std::string& message)
         std::cerr << "FAIL: " << message << "\n";
         ++failures;
     }
+}
+
+juce::Component* findDescendantWithID (juce::Component& root, const juce::String& id)
+{
+    if (root.getComponentID() == id)
+        return &root;
+    for (int i = 0; i < root.getNumChildComponents(); ++i)
+        if (auto* found = findDescendantWithID (*root.getChildComponent (i), id))
+            return found;
+    return nullptr;
 }
 
 bool finiteBuffer (const juce::AudioBuffer<float>& buffer)
@@ -239,6 +251,107 @@ int main()
 
     processor.setKitConfig (drumminator::KitConfig::Maximalist);
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
+
+    {
+        expect (processor.getBusCount (false) == drumminator::kPieceCount + 1, "main mix plus one aux bus per piece");
+        auto rows = drumminator::makeOutputLegend (processor);
+        expect ((int) rows.size() == processor.getBusCount (false), "legend row count matches output buses");
+        for (int i = 0; i < processor.getBusCount (false); ++i)
+        {
+            auto* bus = processor.getBus (false, i);
+            expect (bus != nullptr, "output bus exists");
+            if (bus == nullptr)
+                continue;
+            expect (rows[static_cast<size_t> (i)].busIndex == i, "legend bus index");
+            expect (rows[static_cast<size_t> (i)].busName == bus->getName(), "legend bus name matches processor");
+            expect (rows[static_cast<size_t> (i)].leftChannel == i * 2 + 1, "legend left channel is 1-based pair start");
+            expect (rows[static_cast<size_t> (i)].rightChannel == i * 2 + 2, "legend right channel is 1-based pair end");
+            expect (rows[static_cast<size_t> (i)].pairLabel == drumminator::outputPairLabel (i * 2 + 1, i * 2 + 2),
+                    "legend pair label uses 1-2, 3-4 numbering");
+        }
+        expect (rows.front().mainMix && rows.front().instrumentName == "Main Mix", "Out 1-2 is Main Mix");
+        expect (rows.front().pairLabel == drumminator::outputPairLabel (1, 2), "main pair label");
+        expect (rows[1].instrumentName == "Kick" && rows[1].pairLabel == drumminator::outputPairLabel (3, 4),
+                "Kick maps to Out 3-4");
+        expect (rows[2].instrumentName == "Snare" && rows[2].pairLabel == drumminator::outputPairLabel (5, 6),
+                "Snare maps to Out 5-6");
+        expect (drumminator::outputLegendFooter().contains ("Aux outputs run in parallel with Out"),
+                "legend footer describes parallel aux outs");
+
+        processor.setKitConfig (drumminator::KitConfig::FourTom);
+        auto fourTom = drumminator::makeOutputLegend (processor);
+        bool sawSixTomTag = false, sawMaxTag = false, kickActive = false;
+        for (const auto& row : fourTom)
+        {
+            if (row.instrumentName == "Kick")
+                kickActive = row.activeInKit;
+            if (row.instrumentName == "Rack Tom 0")
+            {
+                expect (! row.activeInKit && row.kitTag == "6-Tom", "4-Tom dims Rack Tom 0 with 6-Tom tag");
+                sawSixTomTag = true;
+            }
+            if (row.instrumentName == "Octoban")
+            {
+                expect (! row.activeInKit && row.kitTag == "Max", "4-Tom dims Octoban with Max tag");
+                sawMaxTag = true;
+            }
+        }
+        expect (kickActive && sawSixTomTag && sawMaxTag, "kit tags appear for inactive aux instruments");
+
+        processor.setKitConfig (drumminator::KitConfig::Maximalist);
+        auto maximalist = drumminator::makeOutputLegend (processor);
+        for (const auto& row : maximalist)
+            if (! row.mainMix)
+                expect (row.activeInKit && row.kitTag.isEmpty(), "maximalist marks every aux instrument active");
+    }
+
+    {
+        DrumminatorProcessor editorProcessor;
+        std::unique_ptr<juce::AudioProcessorEditor> editor (editorProcessor.createEditor());
+        editor->setSize (1520, 980);
+        auto* outs = findDescendantWithID (*editor, "outsButton");
+        auto* about = findDescendantWithID (*editor, "aboutButton");
+        expect (outs != nullptr && about != nullptr, "OUTS and About buttons exist");
+        if (outs != nullptr && about != nullptr)
+        {
+            const auto outsBounds = outs->getBounds();
+            const auto aboutBounds = about->getBounds();
+            expect (outs->isVisible() && about->isVisible(), "OUTS and About are visible");
+            expect (outsBounds.getWidth() > 0 && outsBounds.getHeight() > 0, "OUTS has valid bounds");
+            expect (aboutBounds.getWidth() > 0 && aboutBounds.getHeight() > 0, "About has valid bounds");
+            expect (editor->getLocalBounds().contains (outsBounds), "OUTS stays inside the editor");
+            expect (editor->getLocalBounds().contains (aboutBounds), "About stays inside the editor");
+            expect (outsBounds.getBottom() <= 58 && aboutBounds.getBottom() <= 58, "OUTS and About sit in the header");
+            expect (! outsBounds.intersects (aboutBounds), "OUTS and About bounds do not overlap");
+            expect (outsBounds.getRight() <= aboutBounds.getX(), "OUTS sits immediately left of About");
+            expect (aboutBounds.getX() - outsBounds.getRight() <= 12, "OUTS is next to About");
+            expect (outsBounds.getWidth() >= 56, "OUTS is wide enough that the label does not clip");
+        }
+        editor.reset();
+    }
+
+    {
+        DrumminatorProcessor auxProcessor;
+        expect (auxProcessor.enableAuxOutputsForTest(), "aux buses can be enabled");
+        auxProcessor.prepareToPlay (44100.0, 512);
+        juce::AudioBuffer<float> auxAudio (auxProcessor.getTotalNumOutputChannels(), 512);
+        juce::MidiBuffer kickHit;
+        kickHit.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+        auxProcessor.renderTestBlock (auxAudio, kickHit, true, 0.0);
+        expect (auxAudio.getNumChannels() >= 4, "enabled aux layout exposes extra channels");
+        expect (peakOf (auxAudio) > 0.001f, "main mix still plays with aux enabled");
+        float kickPeak = 0.f;
+        float snarePeak = 0.f;
+        for (int i = 0; i < auxAudio.getNumSamples(); ++i)
+        {
+            kickPeak = juce::jmax (kickPeak, std::abs (auxAudio.getSample (2, i)), std::abs (auxAudio.getSample (3, i)));
+            if (auxAudio.getNumChannels() > 5)
+                snarePeak = juce::jmax (snarePeak, std::abs (auxAudio.getSample (4, i)), std::abs (auxAudio.getSample (5, i)));
+        }
+        expect (kickPeak > 0.001f, "Kick aux Out 3-4 carries kick audio");
+        expect (snarePeak < kickPeak, "Snare aux stays quieter than Kick on a kick-only hit");
+        expect (finiteBuffer (auxAudio), "aux render finite");
+    }
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";

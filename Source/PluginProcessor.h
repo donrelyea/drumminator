@@ -140,6 +140,7 @@ public:
     void applyPreviewMetering();
     void setLimiterCeilingDb (float db);
     void setMidiInActiveForTest (bool active) { midiInActive.store (active); }
+    bool enableAuxOutputsForTest();
 
     juce::File writeTempMidiFile (drumminator::ExportPart part) const;
     juce::File writeTempMidiFile (const juce::String& part) const;
@@ -156,6 +157,9 @@ private:
     drumminator::FxParams currentFxParams() const;
     void triggerPatternRange (double startStep, double endStep, juce::MidiBuffer& midiOut, int numSamples, double samplesPerStep);
     bool anySolo() const;
+    static BusesProperties createBuses();
+    void copyMainMixToBuffer (juce::AudioBuffer<float>& buffer, int numSamples);
+    void copyAuxBusesToBuffer (juce::AudioBuffer<float>& buffer, int numSamples);
 
     drumminator::Genre genre = drumminator::Genre::Metalcore;
     drumminator::Section section = drumminator::Section::Verse;
@@ -176,6 +180,7 @@ private:
     drumminator::Sampler sampler;
     drumminator::FxChain fxChain;
     juce::AudioBuffer<float> mixBuffer;
+    std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
     double sampleRate = 44100.0;
     double internalStep = 0.0;
     std::atomic<bool> playing { false };
