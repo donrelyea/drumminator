@@ -479,6 +479,19 @@ void DrumminatorProcessor::setMasterMute (bool muted)
     masterMuteParam->setValueNotifyingHost (muted ? 1.f : 0.f);
     sendChangeMessage();
 }
+
+void DrumminatorProcessor::setUiFocusMode (UiFocusMode mode)
+{
+    if (uiFocusMode == mode)
+        return;
+    uiFocusMode = mode;
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::toggleUiFocus (UiFocusMode zone)
+{
+    setUiFocusMode (uiFocusMode == zone ? UiFocusMode::Balanced : zone);
+}
 bool DrumminatorProcessor::isStandalone() const { return wrapperType == wrapperType_Standalone; }
 
 void DrumminatorProcessor::setGridSnap (drumminator::GridSnap snap) { gridSnap = snap; applySnap(); sendChangeMessage(); }

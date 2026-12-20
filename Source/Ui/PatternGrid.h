@@ -13,8 +13,11 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
+    juce::Rectangle<int> focusButtonBounds() const { return focusButton.getBounds(); }
+    bool isCompact() const { return getHeight() < 96; }
 
 private:
+    void syncFocusButton();
     struct Layout
     {
         juce::Rectangle<int> header;
@@ -42,6 +45,7 @@ private:
     juce::TextButton undoButton { "Undo" };
     juce::TextButton resetButton { "Reset" };
     juce::ComboBox snapBox;
+    juce::TextButton focusButton { "MAX" };
     bool editing = false;
     int lastLane = -1;
     int lastStep = -1;

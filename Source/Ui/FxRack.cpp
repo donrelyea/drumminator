@@ -54,6 +54,8 @@ FxRack::FxRack (DrumminatorProcessor& p) : processor (p)
     addAndMakeVisible (punch);
     addAndMakeVisible (room);
     addAndMakeVisible (ceiling);
+    focusButton.onClick = [this] { processor.toggleUiFocus (UiFocusMode::FxRackMax); };
+    addAndMakeVisible (focusButton);
 
     for (int i = 0; i < DrumminatorProcessor::kEqBands; ++i)
     {
@@ -69,8 +71,16 @@ FxRack::FxRack (DrumminatorProcessor& p) : processor (p)
     refresh();
 }
 
+void FxRack::syncFocusButton()
+{
+    const bool maximized = processor.getUiFocusMode() == UiFocusMode::FxRackMax;
+    focusButton.setButtonText (maximized ? "MIN" : "MAX");
+    focusButton.setToggleState (maximized, juce::dontSendNotification);
+}
+
 void FxRack::refresh()
 {
+    syncFocusButton();
     const auto& fx = processor.fx();
     masterBypass.setToggleState (fx.masterBypass, juce::dontSendNotification);
     driveOn.setToggleState (fx.driveOn, juce::dontSendNotification);
@@ -86,6 +96,7 @@ void FxRack::refresh()
     ceiling.setValue (fx.limiterCeilingDb, juce::dontSendNotification);
     for (int i = 0; i < eqBands.size(); ++i)
         eqBands[i]->setValue (fx.eq[static_cast<size_t> (i)], juce::dontSendNotification);
+    resized();
     repaint();
 }
 
@@ -116,15 +127,19 @@ void FxRack::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
     g.drawText ("MASTER BUS FX", 12, 8, 160, 16, juce::Justification::centredLeft);
 
+    const bool compact = isCompact();
     auto drawModule = [&] (juce::Rectangle<int> r, const juce::String& title, const juce::String& sub)
     {
         drumminator::theme::drawPanel (g, r.toFloat(), true);
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
         g.drawText (title, r.removeFromTop (18).reduced (8, 2), juce::Justification::centredLeft);
-        g.setColour (drumminator::theme::textDim());
-        g.setFont (juce::Font (juce::FontOptions (10.0f)));
-        g.drawText (sub, r.removeFromBottom (16).reduced (6, 0), juce::Justification::centred);
+        if (! compact)
+        {
+            g.setColour (drumminator::theme::textDim());
+            g.setFont (juce::Font (juce::FontOptions (10.0f)));
+            g.drawText (sub, r.removeFromBottom (16).reduced (6, 0), juce::Justification::centred);
+        }
     };
 
     const auto rects = moduleRects();
@@ -140,24 +155,31 @@ void FxRack::paint (juce::Graphics& g)
     g.drawText ("GRAPHIC EQ", eq.removeFromTop (18).reduced (8, 2), juce::Justification::centredLeft);
     eq.removeFromTop (22);
     auto ledRow = eq.removeFromTop (12);
-    auto labels = eq.removeFromBottom (16).reduced (4, 0);
-    auto dbRow = eq.removeFromBottom (14).reduced (4, 0);
-    const int bw = juce::jmax (1, labels.getWidth() / DrumminatorProcessor::kEqBands);
+    juce::Rectangle<int> labels, dbRow;
+    if (! compact)
+    {
+        labels = eq.removeFromBottom (16).reduced (4, 0);
+        dbRow = eq.removeFromBottom (14).reduced (4, 0);
+    }
+    const int bw = juce::jmax (1, (compact ? ledRow.getWidth() : labels.getWidth()) / DrumminatorProcessor::kEqBands);
     g.setFont (juce::Font (juce::FontOptions (9.5f)));
     for (int i = 0; i < DrumminatorProcessor::kEqBands; ++i)
     {
         const float cx = (float) ledRow.getX() + ((float) i + 0.5f) * (float) ledRow.getWidth() / (float) DrumminatorProcessor::kEqBands;
-        drumminator::theme::drawHotLed (g, juce::Rectangle<float> (cx - 4.f, (float) ledRow.getY() + 2.f, 8.f, 8.f),
-                                        processor.fx().eqPeakDb[static_cast<size_t> (i)]);
-        g.setColour (drumminator::theme::amber());
-        g.setFont (juce::Font (juce::FontOptions (9.5f, juce::Font::bold)));
-        g.drawText (drumminator::signedDbLabel (processor.fx().eq[static_cast<size_t> (i)] * 12.f),
-                    dbRow.getX() + i * bw, dbRow.getY(), bw, dbRow.getHeight(),
-                    juce::Justification::centred);
-        g.setColour (drumminator::theme::textDim());
-        g.setFont (juce::Font (juce::FontOptions (9.5f)));
-        g.drawText (kEqLabels[i], labels.getX() + i * bw, labels.getY(), bw, labels.getHeight(),
-                    juce::Justification::centred);
+        eqLeds[i] = { (int) cx - 4, ledRow.getY() + 2, 8, 8 };
+        drumminator::theme::drawHotLed (g, eqLeds[i].toFloat(), processor.fx().eqPeakDb[static_cast<size_t> (i)]);
+        if (! compact)
+        {
+            g.setColour (drumminator::theme::amber());
+            g.setFont (juce::Font (juce::FontOptions (9.5f, juce::Font::bold)));
+            g.drawText (drumminator::signedDbLabel (processor.fx().eq[static_cast<size_t> (i)] * 12.f),
+                        dbRow.getX() + i * bw, dbRow.getY(), bw, dbRow.getHeight(),
+                        juce::Justification::centred);
+            g.setColour (drumminator::theme::textDim());
+            g.setFont (juce::Font (juce::FontOptions (9.5f)));
+            g.drawText (kEqLabels[i], labels.getX() + i * bw, labels.getY(), bw, labels.getHeight(),
+                        juce::Justification::centred);
+        }
     }
 
     drumminator::theme::drawPanel (g, rects.limiter.toFloat(), true);
@@ -165,37 +187,46 @@ void FxRack::paint (juce::Graphics& g)
     g.setColour (drumminator::theme::text());
     g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::bold)));
     g.drawText ("HARD LIMITER", lim.removeFromTop (18).reduced (8, 2), juce::Justification::centredLeft);
-    g.setColour (drumminator::theme::amber());
-    g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-    g.drawText ("ALWAYS ON", lim.removeFromTop (14).reduced (8, 0), juce::Justification::centredLeft);
+    if (! compact)
+    {
+        g.setColour (drumminator::theme::amber());
+        g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+        g.drawText ("ALWAYS ON", lim.removeFromTop (14).reduced (8, 0), juce::Justification::centredLeft);
+    }
 
     auto ledArea = lim.removeFromTop (16).reduced (8, 2);
-    drumminator::theme::drawHotLed (g, juce::Rectangle<float> ((float) ledArea.getX(), (float) ledArea.getY() + 2.f, 9.f, 9.f),
-                                    processor.fx().limiterActive ? -0.4f : -60.f);
+    limiterLed = { ledArea.getX(), ledArea.getY() + 2, 9, 9 };
+    drumminator::theme::drawHotLed (g, limiterLed.toFloat(), processor.fx().limiterActive ? -0.4f : -60.f);
     g.setColour (drumminator::theme::textDim());
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
     g.drawText ("GR", ledArea.withTrimmedLeft (14), juce::Justification::centredLeft);
 
-    g.setColour (drumminator::theme::text());
-    g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    g.drawText (drumminator::signedDbLabel (processor.fx().limiterCeilingDb) + " dB",
-                lim.removeFromBottom (18).reduced (6, 0), juce::Justification::centred);
-    g.setColour (drumminator::theme::textDim());
-    g.setFont (juce::Font (juce::FontOptions (9.5f)));
-    g.drawText ("CEILING", lim.removeFromBottom (12).reduced (6, 0), juce::Justification::centred);
+    if (! compact)
+    {
+        g.setColour (drumminator::theme::text());
+        g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
+        g.drawText (drumminator::signedDbLabel (processor.fx().limiterCeilingDb) + " dB",
+                    lim.removeFromBottom (18).reduced (6, 0), juce::Justification::centred);
+        g.setColour (drumminator::theme::textDim());
+        g.setFont (juce::Font (juce::FontOptions (9.5f)));
+        g.drawText ("CEILING", lim.removeFromBottom (12).reduced (6, 0), juce::Justification::centred);
+    }
 }
 
 void FxRack::resized()
 {
     auto top = getLocalBounds().reduced (10, 8).removeFromTop (22);
-    masterBypass.setBounds (top.removeFromRight (150));
+    focusButton.setBounds (top.removeFromRight (52).reduced (2, 1));
+    masterBypass.setBounds (top.removeFromRight (150).reduced (2, 0));
 
+    const bool compact = isCompact();
     const auto rects = moduleRects();
-    auto placeToggleAndKnob = [] (juce::Rectangle<int> r, juce::ToggleButton& toggle, juce::Slider& knob)
+    auto placeToggleAndKnob = [compact] (juce::Rectangle<int> r, juce::ToggleButton& toggle, juce::Slider& knob)
     {
         r.removeFromTop (18);
         toggle.setBounds (r.removeFromTop (22).reduced (8, 1));
-        knob.setBounds (r.reduced (16, 4));
+        knob.setBounds (r.reduced (compact ? 22 : 16, compact ? 2 : 4));
+        knob.setVisible (r.getHeight() >= 18);
     };
 
     placeToggleAndKnob (rects.drive, driveOn, drive);
@@ -203,9 +234,11 @@ void FxRack::resized()
     auto distR = rects.dist;
     distR.removeFromTop (18);
     distOn.setBounds (distR.removeFromTop (22).reduced (8, 1));
-    auto distKnobs = distR.reduced (6, 4);
+    auto distKnobs = distR.reduced (6, compact ? 2 : 4);
     dist.setBounds (distKnobs.removeFromLeft (distKnobs.getWidth() / 2));
     distMix.setBounds (distKnobs);
+    dist.setVisible (distKnobs.getHeight() >= 18);
+    distMix.setVisible (distKnobs.getHeight() >= 18);
 
     placeToggleAndKnob (rects.punch, punchOn, punch);
     placeToggleAndKnob (rects.room, roomOn, room);
@@ -213,17 +246,30 @@ void FxRack::resized()
     auto eq = rects.eq;
     eq.removeFromTop (18);
     eqOn.setBounds (eq.removeFromTop (22).reduced (8, 1));
-    eq.removeFromTop (12);
-    eq.removeFromBottom (16);
-    eq.removeFromBottom (14);
+    auto ledRow = eq.removeFromTop (12);
+    if (! compact)
+    {
+        eq.removeFromBottom (16);
+        eq.removeFromBottom (14);
+    }
     const int bw = juce::jmax (1, eq.getWidth() / DrumminatorProcessor::kEqBands);
     for (int i = 0; i < eqBands.size(); ++i)
-        eqBands[i]->setBounds (eq.getX() + i * bw + 3, eq.getY() + 2, bw - 6, eq.getHeight() - 4);
+    {
+        eqBands[i]->setBounds (eq.getX() + i * bw + 3, eq.getY() + 1, juce::jmax (8, bw - 6), juce::jmax (8, eq.getHeight() - 2));
+        const float cx = (float) ledRow.getX() + ((float) i + 0.5f) * (float) ledRow.getWidth() / (float) DrumminatorProcessor::kEqBands;
+        eqLeds[i] = { (int) cx - 4, ledRow.getY() + 2, 8, 8 };
+    }
 
     auto lim = rects.limiter;
-    lim.removeFromTop (18 + 14 + 16);
-    lim.removeFromBottom (30);
-    ceiling.setBounds (lim.reduced (36, 2));
+    lim.removeFromTop (18);
+    if (! compact)
+        lim.removeFromTop (14);
+    auto ledArea = lim.removeFromTop (16).reduced (8, 2);
+    limiterLed = { ledArea.getX(), ledArea.getY() + 2, 9, 9 };
+    if (! compact)
+        lim.removeFromBottom (30);
+    ceiling.setBounds (lim.reduced (compact ? 28 : 36, 2));
+    ceiling.setVisible (lim.getHeight() >= 12);
 }
 
 int FxRack::shortestEqSliderHeight() const
@@ -243,4 +289,16 @@ int FxRack::shortestEqSliderHeight() const
 int FxRack::ceilingSliderHeight() const
 {
     return ceiling.getHeight();
+}
+
+juce::Rectangle<int> FxRack::eqLedBounds (int band) const
+{
+    if (band < 0 || band >= DrumminatorProcessor::kEqBands)
+        return {};
+    return eqLeds[band];
+}
+
+juce::Rectangle<int> FxRack::limiterLedBounds() const
+{
+    return limiterLed;
 }

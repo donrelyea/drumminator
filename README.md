@@ -18,6 +18,8 @@ Drum samples provided by DrumGizmo.org
 - Trimmed MuldjordKit factory samples with per-pad hot-swap loading.
 - Mixer with Level / Pan / Mute / Solo, numeric dB fader readouts, drummer-audience
   flip, and hot LEDs.
+- MAX / MIN focus mode for the Note Lane, Mixer, and FX Rack so one zone can fill
+  the window while the others collapse without hiding mute, solo, bypass, or LEDs.
 - Master FX: Drive, Distortion, Punch, Room, 10-band ISO EQ, and an always-on
   brickwall limiter, with dB readouts on the EQ and limiter ceiling.
 - DAW-automatable **Master Mute** for Reason control-lane dropouts. The MUTE

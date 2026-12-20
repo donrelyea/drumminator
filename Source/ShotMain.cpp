@@ -7,11 +7,12 @@ int main (int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cerr << "usage: DrumminatorShot output.png [scale]\n";
+        std::cerr << "usage: DrumminatorShot output.png [scale] [balanced|notelane|mixer|fx]\n";
         return 1;
     }
 
     const float scale = argc >= 3 ? juce::String (argv[2]).getFloatValue() : 2.0f;
+    const juce::String focus = argc >= 4 ? juce::String (argv[3]) : juce::String();
 
     juce::ScopedJuceInitialiser_GUI gui;
     DrumminatorProcessor processor;
@@ -29,6 +30,12 @@ int main (int argc, char** argv)
     processor.setGridSnap (drumminator::GridSnap::Sixteenth);
     processor.applyPreviewMetering();
     processor.setLimiterCeilingDb (-0.3f);
+    if (focus == "notelane")
+        processor.setUiFocusMode (UiFocusMode::NoteLaneMax);
+    else if (focus == "mixer")
+        processor.setUiFocusMode (UiFocusMode::MixerMax);
+    else if (focus == "fx")
+        processor.setUiFocusMode (UiFocusMode::FxRackMax);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     editor->setSize (1520, 1100);

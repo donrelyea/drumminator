@@ -397,6 +397,116 @@ void testMixerAndFxSliderLayout()
     }
 }
 
+bool boundsInside (juce::Rectangle<int> outer, juce::Rectangle<int> inner)
+{
+    return inner.getWidth() > 0 && inner.getHeight() > 0 && outer.contains (inner);
+}
+
+void testFocusModes()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getUiFocusMode() == UiFocusMode::Balanced, "focus mode defaults to Balanced");
+
+    processor.toggleUiFocus (UiFocusMode::MixerMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::MixerMax, "MAX focuses the mixer");
+    processor.toggleUiFocus (UiFocusMode::FxRackMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::FxRackMax, "MAX on another zone switches focus");
+    processor.toggleUiFocus (UiFocusMode::FxRackMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::Balanced, "MIN restores Balanced");
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    editor->setSize (1520, 1100);
+
+    const UiFocusMode modes[] = {
+        UiFocusMode::Balanced, UiFocusMode::NoteLaneMax, UiFocusMode::MixerMax, UiFocusMode::FxRackMax
+    };
+
+    for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
+    {
+        processor.setKitConfig (static_cast<drumminator::KitConfig> (kit));
+        int balancedGridH = 0, balancedMixerSlider = 0, balancedFxSlider = 0;
+        int noteMaxGridH = 0, mixerMaxSlider = 0, fxMaxSlider = 0;
+
+        for (auto mode : modes)
+        {
+            processor.setUiFocusMode (mode);
+            editor->resized();
+
+            PatternGrid* grid = nullptr;
+            MixerStrip* mixer = nullptr;
+            FxRack* fx = nullptr;
+            for (auto* child : editor->getChildren())
+            {
+                if (grid == nullptr) grid = dynamic_cast<PatternGrid*> (child);
+                if (mixer == nullptr) mixer = dynamic_cast<MixerStrip*> (child);
+                if (fx == nullptr) fx = dynamic_cast<FxRack*> (child);
+            }
+            expect (grid != nullptr && mixer != nullptr && fx != nullptr, "editor exposes the three focus zones");
+            if (grid == nullptr || mixer == nullptr || fx == nullptr)
+                return;
+
+            expect (grid->getHeight() > 0 && mixer->getHeight() > 0 && fx->getHeight() > 0,
+                    "focus zones keep positive heights");
+            expect (! grid->getBounds().intersects (mixer->getBounds())
+                        && ! mixer->getBounds().intersects (fx->getBounds())
+                        && ! grid->getBounds().intersects (fx->getBounds()),
+                    "focus zones do not overlap");
+            expect (boundsInside (grid->getLocalBounds(), grid->focusButtonBounds()), "note lane MAX/MIN stays visible");
+            expect (boundsInside (mixer->getLocalBounds(), mixer->focusButtonBounds()), "mixer MAX/MIN stays visible");
+            expect (boundsInside (fx->getLocalBounds(), fx->focusButtonBounds()), "FX MAX/MIN stays visible");
+
+            for (auto piece : processor.visiblePieces())
+            {
+                const int i = static_cast<int> (piece);
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelMuteBounds (i)),
+                        "mixer Mute stays visible and clickable");
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelSoloBounds (i)),
+                        "mixer Solo stays visible and clickable");
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelLedBounds (i)),
+                        "mixer hot/clip LED stays visible");
+            }
+
+            juce::ToggleButton* bypasses[] = {
+                &fx->bypassButton(), &fx->driveToggle(), &fx->distToggle(),
+                &fx->punchToggle(), &fx->roomToggle(), &fx->eqToggle()
+            };
+            for (auto* toggle : bypasses)
+                expect (toggle->isVisible() && boundsInside (fx->getLocalBounds(), toggle->getBounds()),
+                        "FX bypass/on-off controls stay visible and clickable");
+            for (int band = 0; band < DrumminatorProcessor::kEqBands; ++band)
+                expect (boundsInside (fx->getLocalBounds(), fx->eqLedBounds (band)), "EQ hot LED stays visible");
+            expect (boundsInside (fx->getLocalBounds(), fx->limiterLedBounds()), "limiter GR LED stays visible");
+
+            if (mode == UiFocusMode::Balanced)
+            {
+                balancedGridH = grid->getHeight();
+                balancedMixerSlider = mixer->shortestVisibleLevelSliderHeight();
+                balancedFxSlider = fx->shortestEqSliderHeight();
+            }
+            if (mode == UiFocusMode::NoteLaneMax)
+                noteMaxGridH = grid->getHeight();
+            if (mode == UiFocusMode::MixerMax)
+                mixerMaxSlider = mixer->shortestVisibleLevelSliderHeight();
+            if (mode == UiFocusMode::FxRackMax)
+                fxMaxSlider = fx->shortestEqSliderHeight();
+
+            if (mode == UiFocusMode::NoteLaneMax || mode == UiFocusMode::FxRackMax)
+                expect (mixer->isCompact(), "mixer collapses when another zone is maximized");
+            if (mode == UiFocusMode::NoteLaneMax || mode == UiFocusMode::MixerMax)
+                expect (fx->isCompact(), "FX rack collapses when another zone is maximized");
+            if (mode == UiFocusMode::MixerMax || mode == UiFocusMode::FxRackMax)
+                expect (grid->isCompact(), "note lane collapses when another zone is maximized");
+        }
+
+        expect (noteMaxGridH > balancedGridH + 80, "maximized note lane is substantially taller than Balanced");
+        expect (mixerMaxSlider >= 160, "maximized mixer faders have generous full-height travel");
+        expect (mixerMaxSlider > balancedMixerSlider + 40, "maximized mixer faders are taller than Balanced");
+        expect (fxMaxSlider > balancedFxSlider + 40, "maximized FX sliders are taller than Balanced");
+        expect (fxMaxSlider >= 160, "maximized FX sliders have generous full-height travel");
+    }
+}
+
 } // namespace
 
 int main()
@@ -603,6 +713,7 @@ int main()
     testMasterMuteParameterAndSilence();
     testAuxBusRoutingAndLayouts();
     testMixerAndFxSliderLayout();
+    testFocusModes();
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";

@@ -12,6 +12,14 @@
 #include <atomic>
 #include <vector>
 
+enum class UiFocusMode : int
+{
+    Balanced = 0,
+    NoteLaneMax,
+    MixerMax,
+    FxRackMax
+};
+
 class DrumminatorProcessor : public juce::AudioProcessor,
                              public juce::ChangeBroadcaster
 {
@@ -97,6 +105,7 @@ public:
     bool getMidiInActive() const { return midiInActive.load(); }
     bool getMasterMute() const { return masterMuteParam != nullptr && masterMuteParam->get(); }
     juce::AudioParameterBool* getMasterMuteParameter() const { return masterMuteParam; }
+    UiFocusMode getUiFocusMode() const { return uiFocusMode; }
     float getBpm() const { return bpm.load(); }
     double getPlayheadStep() const { return playhead.load(); }
     drumminator::GridSnap getGridSnap() const { return gridSnap; }
@@ -126,6 +135,8 @@ public:
     void stop();
     void setBpm (float value);
     void setMasterMute (bool muted);
+    void setUiFocusMode (UiFocusMode mode);
+    void toggleUiFocus (UiFocusMode zone);
     bool isStandalone() const;
 
     void setGridSnap (drumminator::GridSnap snap);
@@ -182,6 +193,7 @@ private:
     juce::AudioBuffer<float> mixBuffer;
     std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
     juce::AudioParameterBool* masterMuteParam = nullptr;
+    UiFocusMode uiFocusMode = UiFocusMode::Balanced;
     float muteGain = 1.f;
     double sampleRate = 44100.0;
     double internalStep = 0.0;
