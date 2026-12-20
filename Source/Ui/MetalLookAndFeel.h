@@ -48,18 +48,21 @@ public:
                                bool highlighted, bool down) override
     {
         auto r = button.getLocalBounds().toFloat().reduced (0.5f);
-        auto fill = button.getToggleState() ? theme::crimson().darker (0.25f) : theme::steelRaised();
+        const bool minFocus = button.getButtonText() == "MIN";
+        auto fill = minFocus ? theme::amber().darker (0.18f)
+                             : (button.getToggleState() ? theme::crimson().darker (0.25f) : theme::steelRaised());
         if (down)
             fill = fill.darker (0.2f);
         else if (highlighted)
             fill = fill.brighter (0.08f);
         g.setColour (fill);
         g.fillRoundedRectangle (r, 4.f);
-        g.setColour (button.getToggleState() ? theme::crimsonHot() : theme::gunmetal());
+        g.setColour (minFocus ? theme::amber()
+                              : (button.getToggleState() ? theme::crimsonHot() : theme::gunmetal()));
         g.drawRoundedRectangle (r, 4.f, 1.1f);
-        if (button.getToggleState())
+        if (button.getToggleState() || minFocus)
         {
-            g.setColour (theme::crimson().withAlpha (0.25f));
+            g.setColour ((minFocus ? theme::amber() : theme::crimson()).withAlpha (0.25f));
             g.drawRoundedRectangle (r.expanded (1.5f), 5.f, 2.0f);
         }
     }

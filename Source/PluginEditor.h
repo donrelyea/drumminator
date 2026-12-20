@@ -36,7 +36,7 @@ private:
     drumminator::MetalLookAndFeel laf;
 
     juce::Label title, version, bpmReadout, status, sourceLabel;
-    juce::TextButton playButton { "Play" }, stopButton { "Stop" }, aboutButton { "About" };
+    juce::TextButton playButton { "Play" }, stopButton { "Stop" }, muteButton { "MUTE" }, aboutButton { "About" };
     juce::ComboBox genreBox, sectionBox, presetBox, barsBox, turnaroundBox, fillBox, fillStyleBox, kitBox;
     juce::Slider bpmSlider;
     std::unique_ptr<DragMidiButton> dragPattern, dragLoop, dragFill;

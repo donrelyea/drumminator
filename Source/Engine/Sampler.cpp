@@ -231,7 +231,8 @@ void Sampler::renderMixed (juce::AudioBuffer<float>& mix,
                            const std::array<float, kPieceCount>& pan,
                            const std::array<bool, kPieceCount>& mute,
                            const std::array<bool, kPieceCount>& solo,
-                           bool audience)
+                           bool audience,
+                           std::array<juce::AudioBuffer<float>, kPieceCount>* pieceOutputs)
 {
     bool anySolo = false;
     for (bool s : solo)
@@ -253,6 +254,13 @@ void Sampler::renderMixed (juce::AudioBuffer<float>& mix,
         const float angle = (panv + 1.f) * 0.25f * juce::MathConstants<float>::pi;
         const float gL = std::cos (angle) * level[static_cast<size_t> (piece)] * voice.gain;
         const float gR = std::sin (angle) * level[static_cast<size_t> (piece)] * voice.gain;
+        juce::AudioBuffer<float>* pieceOut = nullptr;
+        if (pieceOutputs != nullptr)
+        {
+            auto& dest = (*pieceOutputs)[static_cast<size_t> (piece)];
+            if (dest.getNumSamples() >= n && dest.getNumChannels() > 0)
+                pieceOut = &dest;
+        }
         float peak = 0.f;
         for (int i = 0; i < n && voice.position < srcN; ++i, ++voice.position)
         {
@@ -260,10 +268,18 @@ void Sampler::renderMixed (juce::AudioBuffer<float>& mix,
             const float sr = src.getSample (juce::jmin (1, chans - 1), voice.position);
             if (heard)
             {
-                mix.addSample (0, i, sl * gL);
+                const float outL = sl * gL;
+                const float outR = sr * gR;
+                mix.addSample (0, i, outL);
                 if (mix.getNumChannels() > 1)
-                    mix.addSample (1, i, sr * gR);
-                peak = juce::jmax (peak, std::abs (sl * gL), std::abs (sr * gR));
+                    mix.addSample (1, i, outR);
+                if (pieceOut != nullptr)
+                {
+                    pieceOut->addSample (0, i, outL);
+                    if (pieceOut->getNumChannels() > 1)
+                        pieceOut->addSample (1, i, outR);
+                }
+                peak = juce::jmax (peak, std::abs (outL), std::abs (outR));
             }
         }
         if (heard)
