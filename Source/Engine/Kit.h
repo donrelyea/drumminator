@@ -55,6 +55,8 @@ struct PieceInfo
 const PieceInfo& pieceInfo (Piece piece);
 const PieceInfo& pieceInfo (int index);
 juce::String panLabel (float pan);
+juce::String levelDbLabel (float linearLevel);
+juce::String signedDbLabel (float db);
 const char* kitConfigName (KitConfig config);
 std::vector<Piece> visiblePieces (KitConfig config);
 std::vector<Piece> tomPieces (KitConfig config);

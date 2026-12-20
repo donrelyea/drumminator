@@ -95,6 +95,8 @@ public:
     bool getPlaying() const { return playing.load(); }
     bool getHostPlaying() const { return hostPlaying.load(); }
     bool getMidiInActive() const { return midiInActive.load(); }
+    bool getMasterMute() const { return masterMuteParam != nullptr && masterMuteParam->get(); }
+    juce::AudioParameterBool* getMasterMuteParameter() const { return masterMuteParam; }
     float getBpm() const { return bpm.load(); }
     double getPlayheadStep() const { return playhead.load(); }
     drumminator::GridSnap getGridSnap() const { return gridSnap; }
@@ -123,6 +125,7 @@ public:
     void play();
     void stop();
     void setBpm (float value);
+    void setMasterMute (bool muted);
     bool isStandalone() const;
 
     void setGridSnap (drumminator::GridSnap snap);
@@ -156,6 +159,7 @@ private:
     drumminator::FxParams currentFxParams() const;
     void triggerPatternRange (double startStep, double endStep, juce::MidiBuffer& midiOut, int numSamples, double samplesPerStep);
     bool anySolo() const;
+    static BusesProperties createBuses();
 
     drumminator::Genre genre = drumminator::Genre::Metalcore;
     drumminator::Section section = drumminator::Section::Verse;
@@ -176,6 +180,9 @@ private:
     drumminator::Sampler sampler;
     drumminator::FxChain fxChain;
     juce::AudioBuffer<float> mixBuffer;
+    std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
+    juce::AudioParameterBool* masterMuteParam = nullptr;
+    float muteGain = 1.f;
     double sampleRate = 44100.0;
     double internalStep = 0.0;
     std::atomic<bool> playing { false };

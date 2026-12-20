@@ -16,9 +16,15 @@ Drum samples provided by DrumGizmo.org
   Auto turnarounds.
 - Three kit configs: 4-Tom, Prog 6-Tom, and Maximalist (6 toms + Octoban/Gong).
 - Trimmed MuldjordKit factory samples with per-pad hot-swap loading.
-- Mixer with Level / Pan / Mute / Solo, drummer-audience flip, and hot LEDs.
+- Mixer with Level / Pan / Mute / Solo, numeric dB fader readouts, drummer-audience
+  flip, and hot LEDs.
 - Master FX: Drive, Distortion, Punch, Room, 10-band ISO EQ, and an always-on
-  brickwall limiter.
+  brickwall limiter, with dB readouts on the EQ and limiter ceiling.
+- DAW-automatable **Master Mute** for Reason control-lane dropouts. The MUTE
+  button silences Main Out and every aux jack, including internal pattern playback.
+- Optional stereo aux outputs per drum piece (Kick, Snare, Hi-Hat, and the rest)
+  for sidechain compressors. Aux jacks default off so Standalone stays stereo,
+  and enabling an aux never removes that drum from Main Out.
 - Incoming DAW MIDI takes priority over the internal pattern so dragged clips
   play back through Drumminator without double-triggering.
 

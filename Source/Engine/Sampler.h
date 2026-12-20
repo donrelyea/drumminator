@@ -36,7 +36,8 @@ public:
                       const std::array<float, kPieceCount>& pan,
                       const std::array<bool, kPieceCount>& mute,
                       const std::array<bool, kPieceCount>& solo,
-                      bool audience);
+                      bool audience,
+                      std::array<juce::AudioBuffer<float>, kPieceCount>* pieceOutputs = nullptr);
     void allNotesOff();
 
 private:

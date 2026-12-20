@@ -10,6 +10,7 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
     void refresh();
+    int shortestVisibleLevelSliderHeight() const;
 
 private:
     struct ChannelUi

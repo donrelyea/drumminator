@@ -1,5 +1,7 @@
 #include "Engine/Kit.h"
 
+#include <cmath>
+
 namespace drumminator {
 
 namespace {
@@ -45,6 +47,23 @@ juce::String panLabel (float pan)
     if (v < 0)
         return "L" + juce::String (-v);
     return "R" + juce::String (v);
+}
+
+juce::String signedDbLabel (float db)
+{
+    if (db <= -60.0f)
+        return "-inf";
+    auto text = juce::String (db, 1);
+    if (db > 0.05f)
+        text = "+" + text;
+    return text;
+}
+
+juce::String levelDbLabel (float linearLevel)
+{
+    if (linearLevel <= 0.0005f)
+        return "-inf";
+    return signedDbLabel (20.f * std::log10 (linearLevel));
 }
 
 const char* kitConfigName (KitConfig config)

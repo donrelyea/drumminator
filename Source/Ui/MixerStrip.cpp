@@ -1,6 +1,8 @@
 #include "Ui/MixerStrip.h"
 #include "Ui/Theme.h"
 
+#include <limits>
+
 MixerStrip::MixerStrip (DrumminatorProcessor& p) : processor (p)
 {
     for (int i = 0; i < drumminator::kPieceCount; ++i)
@@ -99,9 +101,13 @@ void MixerStrip::paint (juce::Graphics& g)
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
         g.drawText (drumminator::pieceInfo (i).shortName, labelRow.withTrimmedRight (12), juce::Justification::centred);
+        auto dbRow = col.removeFromTop (14);
+        g.setColour (drumminator::theme::amber());
+        g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+        g.drawText (drumminator::levelDbLabel (ch.level), dbRow, juce::Justification::centred);
         g.setColour (drumminator::theme::textDim());
         g.setFont (juce::Font (juce::FontOptions (9.5f)));
-        g.drawText (drumminator::panLabel (pan), col.getX(), col.getBottom() - 14, col.getWidth(), 12,
+        g.drawText (drumminator::panLabel (pan), col.getX(), col.getBottom() - 34, col.getWidth(), 12,
                     juce::Justification::centred);
     }
 }
@@ -132,11 +138,21 @@ void MixerStrip::resized()
                 vi = k;
         auto col = juce::Rectangle<int> (area.getX() + vi * w, area.getY(), w, area.getHeight()).reduced (2, 0);
         col.removeFromTop (16);
-        col.removeFromBottom (14);
+        col.removeFromTop (14);
         auto buttons = col.removeFromBottom (20);
         channels[i]->mute.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1));
         channels[i]->solo.setBounds (buttons.reduced (1));
+        col.removeFromBottom (14);
         channels[i]->pan.setBounds (col.removeFromBottom (34));
-        channels[i]->level.setBounds (col.reduced (6, 2));
+        channels[i]->level.setBounds (col.reduced (4, 2));
     }
+}
+
+int MixerStrip::shortestVisibleLevelSliderHeight() const
+{
+    int shortest = std::numeric_limits<int>::max();
+    for (int i = 0; i < channels.size(); ++i)
+        if (channels[i]->level.isVisible())
+            shortest = juce::jmin (shortest, channels[i]->level.getHeight());
+    return shortest == std::numeric_limits<int>::max() ? 0 : shortest;
 }

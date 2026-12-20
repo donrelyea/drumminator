@@ -1,4 +1,5 @@
 #include "Ui/FxRack.h"
+#include "Engine/Kit.h"
 #include "Ui/Theme.h"
 
 namespace {
@@ -140,15 +141,21 @@ void FxRack::paint (juce::Graphics& g)
     eq.removeFromTop (22);
     auto ledRow = eq.removeFromTop (12);
     auto labels = eq.removeFromBottom (16).reduced (4, 0);
+    auto dbRow = eq.removeFromBottom (14).reduced (4, 0);
     const int bw = juce::jmax (1, labels.getWidth() / DrumminatorProcessor::kEqBands);
-    g.setColour (drumminator::theme::textDim());
     g.setFont (juce::Font (juce::FontOptions (9.5f)));
     for (int i = 0; i < DrumminatorProcessor::kEqBands; ++i)
     {
         const float cx = (float) ledRow.getX() + ((float) i + 0.5f) * (float) ledRow.getWidth() / (float) DrumminatorProcessor::kEqBands;
         drumminator::theme::drawHotLed (g, juce::Rectangle<float> (cx - 4.f, (float) ledRow.getY() + 2.f, 8.f, 8.f),
                                         processor.fx().eqPeakDb[static_cast<size_t> (i)]);
+        g.setColour (drumminator::theme::amber());
+        g.setFont (juce::Font (juce::FontOptions (9.5f, juce::Font::bold)));
+        g.drawText (drumminator::signedDbLabel (processor.fx().eq[static_cast<size_t> (i)] * 12.f),
+                    dbRow.getX() + i * bw, dbRow.getY(), bw, dbRow.getHeight(),
+                    juce::Justification::centred);
         g.setColour (drumminator::theme::textDim());
+        g.setFont (juce::Font (juce::FontOptions (9.5f)));
         g.drawText (kEqLabels[i], labels.getX() + i * bw, labels.getY(), bw, labels.getHeight(),
                     juce::Justification::centred);
     }
@@ -171,7 +178,7 @@ void FxRack::paint (juce::Graphics& g)
 
     g.setColour (drumminator::theme::text());
     g.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
-    g.drawText (juce::String (processor.fx().limiterCeilingDb, 1) + " dB",
+    g.drawText (drumminator::signedDbLabel (processor.fx().limiterCeilingDb) + " dB",
                 lim.removeFromBottom (18).reduced (6, 0), juce::Justification::centred);
     g.setColour (drumminator::theme::textDim());
     g.setFont (juce::Font (juce::FontOptions (9.5f)));
@@ -208,6 +215,7 @@ void FxRack::resized()
     eqOn.setBounds (eq.removeFromTop (22).reduced (8, 1));
     eq.removeFromTop (12);
     eq.removeFromBottom (16);
+    eq.removeFromBottom (14);
     const int bw = juce::jmax (1, eq.getWidth() / DrumminatorProcessor::kEqBands);
     for (int i = 0; i < eqBands.size(); ++i)
         eqBands[i]->setBounds (eq.getX() + i * bw + 3, eq.getY() + 2, bw - 6, eq.getHeight() - 4);
@@ -216,4 +224,23 @@ void FxRack::resized()
     lim.removeFromTop (18 + 14 + 16);
     lim.removeFromBottom (30);
     ceiling.setBounds (lim.reduced (36, 2));
+}
+
+int FxRack::shortestEqSliderHeight() const
+{
+    int shortest = 0;
+    bool any = false;
+    for (auto* band : eqBands)
+    {
+        if (band == nullptr)
+            continue;
+        shortest = any ? juce::jmin (shortest, band->getHeight()) : band->getHeight();
+        any = true;
+    }
+    return shortest;
+}
+
+int FxRack::ceilingSliderHeight() const
+{
+    return ceiling.getHeight();
 }

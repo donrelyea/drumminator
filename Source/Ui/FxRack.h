@@ -10,6 +10,8 @@ public:
     void paint (juce::Graphics& g) override;
     void resized() override;
     void refresh();
+    int shortestEqSliderHeight() const;
+    int ceilingSliderHeight() const;
 
 private:
     struct ModuleRects

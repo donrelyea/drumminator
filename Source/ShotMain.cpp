@@ -31,7 +31,7 @@ int main (int argc, char** argv)
     processor.setLimiterCeilingDb (-0.3f);
 
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
-    editor->setSize (1520, 980);
+    editor->setSize (1520, 1100);
 
     const int w = juce::roundToInt ((float) editor->getWidth() * scale);
     const int h = juce::roundToInt ((float) editor->getHeight() * scale);

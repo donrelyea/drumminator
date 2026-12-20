@@ -3,11 +3,16 @@
 #include "Engine/MidiExport.h"
 #include "Engine/Pattern.h"
 #include "Engine/Sampler.h"
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "Ui/FxRack.h"
+#include "Ui/MixerStrip.h"
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -190,6 +195,206 @@ void testHostStoppedInternalPlayAndMidiPriority()
     expect (countNoteOns (incoming) == 0, "incoming MIDI suppresses internal pattern notes");
 
     processor.setPlayHead (nullptr);
+}
+
+float peakOfChannels (const juce::AudioBuffer<float>& buffer, int startChan, int numChans)
+{
+    float peak = 0.f;
+    const int end = juce::jmin (buffer.getNumChannels(), startChan + numChans);
+    for (int c = startChan; c < end; ++c)
+        peak = juce::jmax (peak, buffer.getMagnitude (c, 0, buffer.getNumSamples()));
+    return peak;
+}
+
+void enableOutputBuses (DrumminatorProcessor& processor, const std::vector<int>& auxIndices, bool monoAux)
+{
+    auto layout = processor.getBusesLayout();
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        layout.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
+    for (int aux : auxIndices)
+        layout.outputBuses.getReference (aux + 1) = monoAux ? juce::AudioChannelSet::mono()
+                                                            : juce::AudioChannelSet::stereo();
+    expect (processor.setBusesLayout (layout), "requested aux layout is accepted");
+}
+
+void processUntilSilent (DrumminatorProcessor& processor, juce::AudioBuffer<float>& audio, int blocks)
+{
+    juce::MidiBuffer midi;
+    for (int i = 0; i < blocks; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+    }
+}
+
+void testMasterMuteParameterAndSilence()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+
+    expect (! processor.getParameters().isEmpty(), "plugin exposes automatable parameters");
+    auto* first = processor.getParameters().getFirst();
+    expect (first != nullptr, "first parameter exists");
+    expect (first->getName (64) == "Master Mute", "Master Mute is the first automatable parameter");
+    auto* muteParam = processor.getMasterMuteParameter();
+    expect (muteParam != nullptr, "Master Mute parameter is registered");
+    expect (muteParam->paramID == "masterMute", "Master Mute parameter ID is masterMute");
+    expect (! processor.getMasterMute(), "Master Mute defaults off");
+    expect (dynamic_cast<juce::AudioParameterBool*> (first) == muteParam, "first parameter is the Master Mute bool");
+
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick, (int) drumminator::Piece::Snare }, false);
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getTotalNumOutputChannels() == 6, "main + kick + snare aux make 6 channels");
+
+    juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, midi);
+    expect (peakOfChannels (audio, 0, 2) > 0.01f, "unmuted kick reaches Main Out");
+    expect (peakOfChannels (audio, 2, 2) > 0.01f, "unmuted kick reaches Kick aux");
+
+    processor.setMasterMute (true);
+    expect (processor.getMasterMute(), "setMasterMute enables the parameter");
+    processUntilSilent (processor, audio, 4);
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, midi);
+    expect (peakOf (audio) < 0.0001f, "Master Mute silences Main Out and aux outputs");
+
+    processor.play();
+    juce::MidiBuffer patternMidi;
+    audio.clear();
+    processor.processBlock (audio, patternMidi);
+    expect (countNoteOns (patternMidi) == 0, "Master Mute suppresses internal pattern notes");
+    processor.stop();
+
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    DrumminatorProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (restored.getMasterMute(), "Master Mute persists in plugin state");
+
+    processor.setMasterMute (false);
+    processor.getStateInformation (state);
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (! restored.getMasterMute(), "cleared Master Mute persists in plugin state");
+}
+
+void testAuxBusRoutingAndLayouts()
+{
+    DrumminatorProcessor processor;
+    expect (processor.getBusCount (false) == 1 + drumminator::kPieceCount, "main bus plus one aux per piece");
+    expect (processor.getBus (false, 0)->getName() == "Main Out", "main bus is named Main Out");
+    expect (processor.getBus (false, 1)->getName() == "Kick", "first aux bus is Kick");
+    expect (processor.getBus (false, 2)->getName() == "Snare", "second aux bus is Snare");
+    expect (processor.getBus (false, 3)->getName() == "Hi-Hat", "third aux bus is Hi-Hat");
+    expect (! processor.getBus (false, 1)->isEnabled(), "aux buses default disabled");
+    expect (processor.getTotalNumOutputChannels() == 2, "default layout stays stereo");
+
+    auto stereoOnly = processor.getBusesLayout();
+    expect (processor.checkBusesLayoutSupported (stereoOnly), "stereo-only layout is supported");
+
+    auto partial = stereoOnly;
+    partial.outputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    expect (processor.checkBusesLayoutSupported (partial), "partial aux activation is supported");
+
+    auto full = stereoOnly;
+    for (int i = 1; i < full.outputBuses.size(); ++i)
+        full.outputBuses.getReference (i) = juce::AudioChannelSet::stereo();
+    expect (processor.checkBusesLayoutSupported (full), "full stereo multi-out is supported");
+
+    auto monoAux = stereoOnly;
+    monoAux.outputBuses.getReference (1) = juce::AudioChannelSet::mono();
+    expect (processor.checkBusesLayoutSupported (monoAux), "mono aux layout is supported");
+
+    auto mainMono = stereoOnly;
+    mainMono.outputBuses.getReference (0) = juce::AudioChannelSet::mono();
+    expect (! processor.checkBusesLayoutSupported (mainMono), "mono Main Out is rejected");
+
+    processor.prepareToPlay (44100.0, 512);
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick, (int) drumminator::Piece::Snare }, false);
+    processor.prepareToPlay (44100.0, 512);
+
+    juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
+    juce::MidiBuffer kick;
+    kick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, kick);
+    const float mainPeak = peakOfChannels (audio, 0, 2);
+    const float kickAuxPeak = peakOfChannels (audio, 2, 2);
+    const float snareAuxPeak = peakOfChannels (audio, 4, 2);
+    expect (mainPeak > 0.01f, "kick remains on Main Out when Kick aux is patched");
+    expect (kickAuxPeak > 0.01f, "kick audio reaches the Kick aux bus");
+    expect (snareAuxPeak < 0.0001f, "kick does not leak into the Snare aux bus");
+
+    processor.setChannelMute ((int) drumminator::Piece::Kick, true);
+    juce::MidiBuffer mutedKick;
+    mutedKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, mutedKick);
+    expect (peakOfChannels (audio, 2, 2) < 0.0001f, "channel Mute silences the matching aux bus");
+    processor.setChannelMute ((int) drumminator::Piece::Kick, false);
+
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick }, true);
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getTotalNumOutputChannels() == 3, "mono Kick aux adds one channel");
+    juce::AudioBuffer<float> monoAudio (3, 512);
+    juce::MidiBuffer monoKick;
+    monoKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (monoAudio, monoKick);
+    expect (peakOfChannels (monoAudio, 0, 2) > 0.01f, "mono aux keeps the full Main Out mix");
+    expect (peakOfChannels (monoAudio, 2, 1) > 0.01f, "mono Kick aux carries kick audio");
+}
+
+void testMixerAndFxSliderLayout()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+
+    MixerStrip mixer (processor);
+    mixer.setSize (1400, 252);
+    mixer.resized();
+    expect (mixer.shortestVisibleLevelSliderHeight() >= 95,
+            "mixer level faders have generous vertical travel");
+
+    FxRack fx (processor);
+    fx.setSize (1400, 228);
+    fx.resized();
+    expect (fx.shortestEqSliderHeight() >= 90, "EQ faders have comfortable vertical height");
+    expect (fx.ceilingSliderHeight() >= 90, "limiter ceiling slider has comfortable vertical height");
+
+    expect (drumminator::levelDbLabel (1.0f) == "0.0", "unity fader reads 0.0 dB");
+    expect (drumminator::levelDbLabel (0.0f) == "-inf", "closed fader reads -inf");
+    expect (drumminator::panLabel (0.f) == "C", "centre pan label stays C");
+    expect (drumminator::panLabel (-35.f) == "L35", "left pan label stays L35");
+    expect (drumminator::panLabel (40.f) == "R40", "right pan label stays R40");
+    expect (drumminator::signedDbLabel (2.0f) == "+2.0", "positive EQ readout keeps a plus sign");
+    expect (drumminator::signedDbLabel (-1.5f) == "-1.5", "negative EQ readout keeps one decimal");
+    expect (drumminator::signedDbLabel (-0.3f) == "-0.3", "limiter ceiling readout keeps one decimal");
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    editor->setSize (1520, 1100);
+    editor->resized();
+    MixerStrip* editorMixer = nullptr;
+    FxRack* editorFx = nullptr;
+    for (auto* child : editor->getChildren())
+    {
+        if (editorMixer == nullptr)
+            editorMixer = dynamic_cast<MixerStrip*> (child);
+        if (editorFx == nullptr)
+            editorFx = dynamic_cast<FxRack*> (child);
+    }
+    expect (editorMixer != nullptr && editorMixer->getHeight() >= 240, "editor gives the mixer a tall strip");
+    expect (editorFx != nullptr && editorFx->getHeight() >= 220, "editor gives the FX rack extra height");
+    if (editorMixer != nullptr)
+        expect (editorMixer->shortestVisibleLevelSliderHeight() >= 95,
+                "editor mixer faders stay tall after layout");
+    if (editorFx != nullptr)
+    {
+        expect (editorFx->shortestEqSliderHeight() >= 90, "editor EQ faders stay tall after layout");
+        expect (editorFx->ceilingSliderHeight() >= 90, "editor limiter slider stays tall after layout");
+    }
 }
 
 } // namespace
@@ -395,6 +600,9 @@ int main()
 
     testStandalonePatternPlayback();
     testHostStoppedInternalPlayAndMidiPriority();
+    testMasterMuteParameterAndSilence();
+    testAuxBusRoutingAndLayouts();
+    testMixerAndFxSliderLayout();
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";
