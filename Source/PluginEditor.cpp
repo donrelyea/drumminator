@@ -5,11 +5,18 @@
 
 namespace {
 constexpr int kEditorWidth = 1520;
-constexpr int kEditorHeight = 980;
+constexpr int kEditorHeight = 1100;
 constexpr int kEditorMinWidth = 1280;
-constexpr int kEditorMinHeight = 860;
+constexpr int kEditorMinHeight = 980;
 constexpr int kEditorMaxWidth = 2200;
-constexpr int kEditorMaxHeight = 1400;
+constexpr int kEditorMaxHeight = 1480;
+constexpr int kMixerHeight = 252;
+constexpr int kFxHeight = 228;
+constexpr int kPadsHeight = 168;
+constexpr int kMixerMinHeight = 100;
+constexpr int kFxMinHeight = 128;
+constexpr int kGridMinHeight = 56;
+constexpr int kSectionGap = 8;
 }
 
 class DrumminatorEditor::DragMidiButton : public juce::TextButton
@@ -87,11 +94,25 @@ void DrumminatorEditor::buildControls()
 
     playButton.onClick = [this] { processor.play(); };
     stopButton.onClick = [this] { processor.stop(); };
+    muteButton.setClickingTogglesState (true);
+    muteButton.onClick = [this]
+    {
+        auto* param = processor.getMasterMuteParameter();
+        if (param == nullptr)
+            return;
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (muteButton.getToggleState() ? 1.f : 0.f);
+        param->endChangeGesture();
+        processor.sendChangeMessage();
+    };
     aboutButton.onClick = [this] { showAbout(); };
     outsButton.onClick = [this] { showOutputLegend(); };
+    playButton.setComponentID ("playButton");
+    stopButton.setComponentID ("stopButton");
+    muteButton.setComponentID ("muteButton");
     outsButton.setComponentID ("outsButton");
     aboutButton.setComponentID ("aboutButton");
-    add (playButton); add (stopButton); add (outsButton); add (aboutButton);
+    add (playButton); add (stopButton); add (muteButton); add (outsButton); add (aboutButton);
 
     bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 18);
@@ -180,6 +201,7 @@ void DrumminatorEditor::refresh()
     fillStyleBox.setSelectedId (static_cast<int> (processor.getFillStyle()) + 1, juce::dontSendNotification);
     bpmSlider.setValue (processor.getBpm(), juce::dontSendNotification);
     playButton.setToggleState (processor.getPlaying(), juce::dontSendNotification);
+    muteButton.setToggleState (processor.getMasterMute(), juce::dontSendNotification);
     bpmReadout.setText (processor.isStandalone() ? "BPM"
                                                  : "DAW " + juce::String (juce::roundToInt (processor.getBpm())) + " BPM",
                         juce::dontSendNotification);
@@ -196,6 +218,7 @@ void DrumminatorEditor::refresh()
     if (mixer) mixer->resized();
     if (outputLegend != nullptr && outputLegend->isVisible())
         outputLegend->refresh();
+    resized();
 }
 
 void DrumminatorEditor::paint (juce::Graphics& g)
@@ -225,6 +248,7 @@ void DrumminatorEditor::resized()
     version.setBounds (brand.removeFromTop (14));
     playButton.setBounds (header.removeFromLeft (64).reduced (2, 6));
     stopButton.setBounds (header.removeFromLeft (64).reduced (2, 6));
+    muteButton.setBounds (header.removeFromLeft (72).reduced (2, 6));
     header.removeFromLeft (8);
     bpmReadout.setBounds (header.removeFromLeft (108).reduced (0, 8));
     bpmSlider.setBounds (header.removeFromLeft (150).reduced (2, 10));
@@ -251,13 +275,42 @@ void DrumminatorEditor::resized()
 
     auto body = r.reduced (10, 8);
     status.setBounds (body.removeFromBottom (16));
-    fx->setBounds (body.removeFromBottom (188));
-    body.removeFromBottom (8);
-    mixer->setBounds (body.removeFromBottom (168));
-    body.removeFromBottom (8);
-    pads->setBounds (body.removeFromBottom (168));
-    body.removeFromBottom (8);
-    grid->setBounds (body);
+
+    const auto mode = processor.getUiFocusMode();
+    int fxH = kFxHeight;
+    int mixerH = kMixerHeight;
+    int padsH = kPadsHeight;
+    int gridH = 0;
+
+    if (mode == UiFocusMode::NoteLaneMax)
+    {
+        mixerH = kMixerMinHeight;
+        fxH = kFxMinHeight;
+        gridH = juce::jmax (kGridMinHeight, body.getHeight() - fxH - mixerH - padsH - kSectionGap * 3);
+    }
+    else if (mode == UiFocusMode::MixerMax)
+    {
+        fxH = kFxMinHeight;
+        gridH = kGridMinHeight;
+        mixerH = juce::jmax (kMixerMinHeight, body.getHeight() - fxH - padsH - gridH - kSectionGap * 3);
+    }
+    else if (mode == UiFocusMode::FxRackMax)
+    {
+        mixerH = kMixerMinHeight;
+        gridH = kGridMinHeight;
+        fxH = juce::jmax (kFxMinHeight, body.getHeight() - mixerH - padsH - gridH - kSectionGap * 3);
+    }
+
+    fx->setBounds (body.removeFromBottom (fxH));
+    body.removeFromBottom (kSectionGap);
+    mixer->setBounds (body.removeFromBottom (mixerH));
+    body.removeFromBottom (kSectionGap);
+    pads->setBounds (body.removeFromBottom (padsH));
+    body.removeFromBottom (kSectionGap);
+    if (gridH > 0)
+        grid->setBounds (body.removeFromBottom (juce::jmin (gridH, body.getHeight())));
+    else
+        grid->setBounds (body);
 }
 
 void DrumminatorEditor::showAbout()
@@ -313,6 +366,8 @@ void DrumminatorEditor::timerCallback()
     sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
     sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
                                                              : drumminator::theme::textDim());
+    muteButton.setToggleState (processor.getMasterMute(), juce::dontSendNotification);
+    if (grid) grid->refresh();
     if (mixer) mixer->refresh();
     if (fx) fx->refresh();
 }

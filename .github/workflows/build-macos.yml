@@ -65,6 +65,44 @@ jobs:
           cp README.md CREDITS.md LICENSE dist-plugins/
           cp README.md CREDITS.md LICENSE dist-standalone/
 
+      - name: Check signing secrets
+        id: sign
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$APPLE_API_KEY_P8_BASE64" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER_ID" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets are not all present. Using ad-hoc signatures."
+          fi
+
+      - name: Sign and notarize
+        if: steps.sign.outputs.enabled == 'true'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/sign-and-notarize.sh
+
+      - name: Ad-hoc sign macOS bundles
+        if: steps.sign.outputs.enabled != 'true'
+        run: |
+          codesign --force --deep --sign - dist-plugins/Drumminator.vst3
+          codesign --force --deep --sign - dist-plugins/Drumminator.component
+          codesign --force --deep --sign - dist-standalone/Drumminator.app
+          codesign --verify --deep --strict dist-plugins/Drumminator.vst3
+          codesign --verify --deep --strict dist-plugins/Drumminator.component
+          codesign --verify --deep --strict dist-standalone/Drumminator.app
+
       - name: Zip artifacts
         run: |
           (cd dist-plugins && zip -r -q -y ../Drumminator-VST3-AU-macOS.zip .)

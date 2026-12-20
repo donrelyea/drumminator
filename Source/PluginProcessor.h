@@ -12,6 +12,14 @@
 #include <atomic>
 #include <vector>
 
+enum class UiFocusMode : int
+{
+    Balanced = 0,
+    NoteLaneMax,
+    MixerMax,
+    FxRackMax
+};
+
 class DrumminatorProcessor : public juce::AudioProcessor,
                              public juce::ChangeBroadcaster
 {
@@ -95,6 +103,9 @@ public:
     bool getPlaying() const { return playing.load(); }
     bool getHostPlaying() const { return hostPlaying.load(); }
     bool getMidiInActive() const { return midiInActive.load(); }
+    bool getMasterMute() const { return masterMuteParam != nullptr && masterMuteParam->get(); }
+    juce::AudioParameterBool* getMasterMuteParameter() const { return masterMuteParam; }
+    UiFocusMode getUiFocusMode() const { return uiFocusMode; }
     float getBpm() const { return bpm.load(); }
     double getPlayheadStep() const { return playhead.load(); }
     drumminator::GridSnap getGridSnap() const { return gridSnap; }
@@ -123,6 +134,9 @@ public:
     void play();
     void stop();
     void setBpm (float value);
+    void setMasterMute (bool muted);
+    void setUiFocusMode (UiFocusMode mode);
+    void toggleUiFocus (UiFocusMode zone);
     bool isStandalone() const;
 
     void setGridSnap (drumminator::GridSnap snap);
@@ -140,7 +154,6 @@ public:
     void applyPreviewMetering();
     void setLimiterCeilingDb (float db);
     void setMidiInActiveForTest (bool active) { midiInActive.store (active); }
-    bool enableAuxOutputsForTest();
 
     juce::File writeTempMidiFile (drumminator::ExportPart part) const;
     juce::File writeTempMidiFile (const juce::String& part) const;
@@ -158,8 +171,6 @@ private:
     void triggerPatternRange (double startStep, double endStep, juce::MidiBuffer& midiOut, int numSamples, double samplesPerStep);
     bool anySolo() const;
     static BusesProperties createBuses();
-    void copyMainMixToBuffer (juce::AudioBuffer<float>& buffer, int numSamples);
-    void copyAuxBusesToBuffer (juce::AudioBuffer<float>& buffer, int numSamples);
 
     drumminator::Genre genre = drumminator::Genre::Metalcore;
     drumminator::Section section = drumminator::Section::Verse;
@@ -181,11 +192,15 @@ private:
     drumminator::FxChain fxChain;
     juce::AudioBuffer<float> mixBuffer;
     std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
+    juce::AudioParameterBool* masterMuteParam = nullptr;
+    UiFocusMode uiFocusMode = UiFocusMode::Balanced;
+    float muteGain = 1.f;
     double sampleRate = 44100.0;
     double internalStep = 0.0;
     std::atomic<bool> playing { false };
     std::atomic<bool> hostPlaying { false };
     std::atomic<bool> midiInActive { false };
+    std::atomic<bool> pendingRewind { false };
     std::atomic<float> bpm { 148.f };
     std::atomic<double> playhead { 0.0 };
     int midiHoldBlocks = 0;

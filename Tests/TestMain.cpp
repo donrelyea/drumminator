@@ -5,11 +5,15 @@
 #include "Engine/Sampler.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "Ui/FxRack.h"
+#include "Ui/MixerStrip.h"
 #include "Ui/OutputLegend.h"
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -49,6 +53,574 @@ float peakOf (const juce::AudioBuffer<float>& buffer)
     for (int c = 0; c < buffer.getNumChannels(); ++c)
         peak = juce::jmax (peak, buffer.getMagnitude (c, 0, buffer.getNumSamples()));
     return peak;
+}
+
+int countNoteOns (const juce::MidiBuffer& midi)
+{
+    int notes = 0;
+    for (const auto metadata : midi)
+        if (metadata.getMessage().isNoteOn())
+            ++notes;
+    return notes;
+}
+
+class FakePlayHead : public juce::AudioPlayHead
+{
+public:
+    bool playing = false;
+    bool providePpq = false;
+    bool provideBpm = false;
+    bool standaloneLike = false;
+    double ppq = 0.0;
+    double bpm = 120.0;
+
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        if (standaloneLike)
+        {
+            info.setTimeInSamples (0);
+            info.setTimeInSeconds (0.0);
+        }
+        if (providePpq)
+            info.setPpqPosition (ppq);
+        if (provideBpm)
+            info.setBpm (bpm);
+        return info;
+    }
+};
+
+void testStandalonePatternPlayback()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    processor.setBpm (148.f);
+    processor.setBars (4);
+
+    expect (processor.getPlayHead() == nullptr, "standalone test has no playhead");
+    expect (! processor.getPlaying(), "standalone starts stopped");
+    expect (processor.getPlayheadStep() == 0.0, "standalone playhead starts at 0");
+
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.processBlock (audio, midi);
+    expect (countNoteOns (midi) == 0, "stopped standalone emits no pattern notes");
+    expect (processor.getPlayheadStep() == 0.0, "stopped standalone playhead stays put");
+
+    processor.play();
+    expect (processor.getPlaying(), "play starts internal transport");
+
+    const auto pattern = processor.getPattern();
+    const int patternSteps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+    const int barSteps = juce::jmax (1, pattern.stepsPerBar);
+    int totalNotes = 0;
+    bool advanced = false;
+    bool crossedBar = false;
+    bool wrapped = false;
+    double previous = processor.getPlayheadStep();
+
+    const double stepsPerSecond = (148.0 / 60.0) * ((double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator));
+    const double samplesPerStep = 44100.0 / juce::jmax (1.0, stepsPerSecond);
+    const int blocksToLoop = (int) std::ceil ((patternSteps + 2) * samplesPerStep / 512.0) + 4;
+
+    for (int i = 0; i < blocksToLoop; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        totalNotes += countNoteOns (midi);
+        const double head = processor.getPlayheadStep();
+        expect (head >= 0.0 && head < (double) patternSteps, "standalone playhead stays inside the pattern");
+        if (head > previous + 1.0e-9)
+            advanced = true;
+        if (head >= (double) barSteps)
+            crossedBar = true;
+        if (head + 1.0e-6 < previous)
+            wrapped = true;
+        previous = head;
+        expect (finiteBuffer (audio), "standalone playback finite");
+    }
+
+    expect (totalNotes > 0, "standalone play triggers pattern notes");
+    expect (advanced, "standalone play advances the playhead");
+    expect (crossedBar, "standalone playhead crosses the first bar");
+    expect (wrapped, "standalone playhead wraps the pattern");
+    expect (peakOf (audio) > 0.0001f || totalNotes > 0, "standalone play produces audible pattern output");
+
+    processor.stop();
+    expect (! processor.getPlaying(), "stop clears internal transport");
+    expect (processor.getPlayheadStep() == 0.0, "stop rewinds the playhead");
+
+    int notesAfterStop = 0;
+    for (int i = 0; i < 8; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        notesAfterStop += countNoteOns (midi);
+        expect (processor.getPlayheadStep() == 0.0, "stopped playhead remains rewound");
+    }
+    expect (notesAfterStop == 0, "stop silences pattern notes");
+}
+
+void testHostStoppedInternalPlayAndMidiPriority()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    processor.setBpm (148.f);
+
+    FakePlayHead playHead;
+    playHead.standaloneLike = true;
+    processor.setPlayHead (&playHead);
+
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    processor.play();
+    processor.processBlock (audio, midi);
+    expect (countNoteOns (midi) > 0, "plugin play auditions while host playhead is stopped");
+    expect (processor.getPlayheadStep() > 0.0, "plugin play advances while host playhead is stopped");
+    expect (! processor.getHostPlaying(), "stopped host playhead is not treated as host transport");
+
+    playHead.playing = true;
+    playHead.standaloneLike = false;
+    playHead.providePpq = true;
+    playHead.provideBpm = true;
+    playHead.bpm = 100.0;
+    playHead.ppq = 4.0; // start of bar 2 in 4/4
+    processor.stop();
+    midi.clear();
+    processor.processBlock (audio, midi);
+    expect (processor.getHostPlaying(), "running host transport is followed");
+    expect (std::abs (processor.getBpm() - 100.f) < 0.01f, "running host sets tempo");
+    const double expectedHostStep = 4.0 * (double) processor.getPattern().stepsPerBar
+                                    / (double) juce::jmax (1, processor.getPattern().numerator);
+    expect (processor.getPlayheadStep() > expectedHostStep, "host transport advances from DAW ppq");
+
+    playHead.playing = false;
+    processor.play();
+    juce::MidiBuffer incoming;
+    incoming.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, incoming);
+    expect (processor.getMidiInActive(), "incoming MIDI takes priority over internal play");
+    expect (countNoteOns (incoming) == 0, "incoming MIDI suppresses internal pattern notes");
+
+    processor.setPlayHead (nullptr);
+}
+
+float peakOfChannels (const juce::AudioBuffer<float>& buffer, int startChan, int numChans)
+{
+    float peak = 0.f;
+    const int end = juce::jmin (buffer.getNumChannels(), startChan + numChans);
+    for (int c = startChan; c < end; ++c)
+        peak = juce::jmax (peak, buffer.getMagnitude (c, 0, buffer.getNumSamples()));
+    return peak;
+}
+
+void enableOutputBuses (DrumminatorProcessor& processor, const std::vector<int>& auxIndices, bool monoAux)
+{
+    auto layout = processor.getBusesLayout();
+    for (int i = 1; i < layout.outputBuses.size(); ++i)
+        layout.outputBuses.getReference (i) = juce::AudioChannelSet::disabled();
+    for (int aux : auxIndices)
+        layout.outputBuses.getReference (aux + 1) = monoAux ? juce::AudioChannelSet::mono()
+                                                            : juce::AudioChannelSet::stereo();
+    expect (processor.setBusesLayout (layout), "requested aux layout is accepted");
+}
+
+void processUntilSilent (DrumminatorProcessor& processor, juce::AudioBuffer<float>& audio, int blocks)
+{
+    juce::MidiBuffer midi;
+    for (int i = 0; i < blocks; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+    }
+}
+
+void testMasterMuteParameterAndSilence()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+
+    expect (! processor.getParameters().isEmpty(), "plugin exposes automatable parameters");
+    auto* first = processor.getParameters().getFirst();
+    expect (first != nullptr, "first parameter exists");
+    expect (first->getName (64) == "Master Mute", "Master Mute is the first automatable parameter");
+    auto* muteParam = processor.getMasterMuteParameter();
+    expect (muteParam != nullptr, "Master Mute parameter is registered");
+    expect (muteParam->paramID == "masterMute", "Master Mute parameter ID is masterMute");
+    expect (! processor.getMasterMute(), "Master Mute defaults off");
+    expect (dynamic_cast<juce::AudioParameterBool*> (first) == muteParam, "first parameter is the Master Mute bool");
+
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick, (int) drumminator::Piece::Snare }, false);
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getTotalNumOutputChannels() == 6, "main + kick + snare aux make 6 channels");
+
+    juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, midi);
+    expect (peakOfChannels (audio, 0, 2) > 0.01f, "unmuted kick reaches Main Out");
+    expect (peakOfChannels (audio, 2, 2) > 0.01f, "unmuted kick reaches Kick aux");
+
+    processor.setMasterMute (true);
+    expect (processor.getMasterMute(), "setMasterMute enables the parameter");
+    processUntilSilent (processor, audio, 4);
+    midi.clear();
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, midi);
+    expect (peakOf (audio) < 0.0001f, "Master Mute silences Main Out and aux outputs");
+
+    processor.play();
+    juce::MidiBuffer patternMidi;
+    audio.clear();
+    processor.processBlock (audio, patternMidi);
+    expect (countNoteOns (patternMidi) == 0, "Master Mute suppresses internal pattern notes");
+    processor.stop();
+
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    DrumminatorProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (restored.getMasterMute(), "Master Mute persists in plugin state");
+
+    processor.setMasterMute (false);
+    processor.getStateInformation (state);
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (! restored.getMasterMute(), "cleared Master Mute persists in plugin state");
+}
+
+void testAuxBusRoutingAndLayouts()
+{
+    DrumminatorProcessor processor;
+    expect (processor.getBusCount (false) == 1 + drumminator::kPieceCount, "main bus plus one aux per piece");
+    expect (processor.getBus (false, 0)->getName() == "Main Out", "main bus is named Main Out");
+    expect (processor.getBus (false, 1)->getName() == "Kick", "first aux bus is Kick");
+    expect (processor.getBus (false, 2)->getName() == "Snare", "second aux bus is Snare");
+    expect (processor.getBus (false, 3)->getName() == "Hi-Hat", "third aux bus is Hi-Hat");
+    expect (! processor.getBus (false, 1)->isEnabled(), "aux buses default disabled");
+    expect (processor.getTotalNumOutputChannels() == 2, "default layout stays stereo");
+
+    auto stereoOnly = processor.getBusesLayout();
+    expect (processor.checkBusesLayoutSupported (stereoOnly), "stereo-only layout is supported");
+
+    auto partial = stereoOnly;
+    partial.outputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    expect (processor.checkBusesLayoutSupported (partial), "partial aux activation is supported");
+
+    auto full = stereoOnly;
+    for (int i = 1; i < full.outputBuses.size(); ++i)
+        full.outputBuses.getReference (i) = juce::AudioChannelSet::stereo();
+    expect (processor.checkBusesLayoutSupported (full), "full stereo multi-out is supported");
+
+    auto monoAux = stereoOnly;
+    monoAux.outputBuses.getReference (1) = juce::AudioChannelSet::mono();
+    expect (processor.checkBusesLayoutSupported (monoAux), "mono aux layout is supported");
+
+    auto mainMono = stereoOnly;
+    mainMono.outputBuses.getReference (0) = juce::AudioChannelSet::mono();
+    expect (! processor.checkBusesLayoutSupported (mainMono), "mono Main Out is rejected");
+
+    processor.prepareToPlay (44100.0, 512);
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick, (int) drumminator::Piece::Snare }, false);
+    processor.prepareToPlay (44100.0, 512);
+
+    juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
+    juce::MidiBuffer kick;
+    kick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, kick);
+    const float mainPeak = peakOfChannels (audio, 0, 2);
+    const float kickAuxPeak = peakOfChannels (audio, 2, 2);
+    const float snareAuxPeak = peakOfChannels (audio, 4, 2);
+    expect (mainPeak > 0.01f, "kick remains on Main Out when Kick aux is patched");
+    expect (kickAuxPeak > 0.01f, "kick audio reaches the Kick aux bus");
+    expect (snareAuxPeak < 0.0001f, "kick does not leak into the Snare aux bus");
+
+    processor.setChannelMute ((int) drumminator::Piece::Kick, true);
+    juce::MidiBuffer mutedKick;
+    mutedKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, mutedKick);
+    expect (peakOfChannels (audio, 2, 2) < 0.0001f, "channel Mute silences the matching aux bus");
+    processor.setChannelMute ((int) drumminator::Piece::Kick, false);
+
+    enableOutputBuses (processor, { (int) drumminator::Piece::Kick }, true);
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getTotalNumOutputChannels() == 3, "mono Kick aux adds one channel");
+    juce::AudioBuffer<float> monoAudio (3, 512);
+    juce::MidiBuffer monoKick;
+    monoKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (monoAudio, monoKick);
+    expect (peakOfChannels (monoAudio, 0, 2) > 0.01f, "mono aux keeps the full Main Out mix");
+    expect (peakOfChannels (monoAudio, 2, 1) > 0.01f, "mono Kick aux carries kick audio");
+}
+
+void testMixerAndFxSliderLayout()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+
+    MixerStrip mixer (processor);
+    mixer.setSize (1400, 252);
+    mixer.resized();
+    expect (mixer.shortestVisibleLevelSliderHeight() >= 95,
+            "mixer level faders have generous vertical travel");
+
+    FxRack fx (processor);
+    fx.setSize (1400, 228);
+    fx.resized();
+    expect (fx.shortestEqSliderHeight() >= 90, "EQ faders have comfortable vertical height");
+    expect (fx.ceilingSliderHeight() >= 90, "limiter ceiling slider has comfortable vertical height");
+
+    expect (drumminator::levelDbLabel (1.0f) == "0.0", "unity fader reads 0.0 dB");
+    expect (drumminator::levelDbLabel (0.0f) == "-inf", "closed fader reads -inf");
+    expect (drumminator::panLabel (0.f) == "C", "centre pan label stays C");
+    expect (drumminator::panLabel (-35.f) == "L35", "left pan label stays L35");
+    expect (drumminator::panLabel (40.f) == "R40", "right pan label stays R40");
+    expect (drumminator::signedDbLabel (2.0f) == "+2.0", "positive EQ readout keeps a plus sign");
+    expect (drumminator::signedDbLabel (-1.5f) == "-1.5", "negative EQ readout keeps one decimal");
+    expect (drumminator::signedDbLabel (-0.3f) == "-0.3", "limiter ceiling readout keeps one decimal");
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    editor->setSize (1520, 1100);
+    editor->resized();
+    MixerStrip* editorMixer = nullptr;
+    FxRack* editorFx = nullptr;
+    for (auto* child : editor->getChildren())
+    {
+        if (editorMixer == nullptr)
+            editorMixer = dynamic_cast<MixerStrip*> (child);
+        if (editorFx == nullptr)
+            editorFx = dynamic_cast<FxRack*> (child);
+    }
+    expect (editorMixer != nullptr && editorMixer->getHeight() >= 240, "editor gives the mixer a tall strip");
+    expect (editorFx != nullptr && editorFx->getHeight() >= 220, "editor gives the FX rack extra height");
+    if (editorMixer != nullptr)
+        expect (editorMixer->shortestVisibleLevelSliderHeight() >= 95,
+                "editor mixer faders stay tall after layout");
+    if (editorFx != nullptr)
+    {
+        expect (editorFx->shortestEqSliderHeight() >= 90, "editor EQ faders stay tall after layout");
+        expect (editorFx->ceilingSliderHeight() >= 90, "editor limiter slider stays tall after layout");
+    }
+}
+
+bool boundsInside (juce::Rectangle<int> outer, juce::Rectangle<int> inner)
+{
+    return inner.getWidth() > 0 && inner.getHeight() > 0 && outer.contains (inner);
+}
+
+void testFocusModes()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 512);
+    expect (processor.getUiFocusMode() == UiFocusMode::Balanced, "focus mode defaults to Balanced");
+
+    processor.toggleUiFocus (UiFocusMode::MixerMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::MixerMax, "MAX focuses the mixer");
+    processor.toggleUiFocus (UiFocusMode::FxRackMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::FxRackMax, "MAX on another zone switches focus");
+    processor.toggleUiFocus (UiFocusMode::FxRackMax);
+    expect (processor.getUiFocusMode() == UiFocusMode::Balanced, "MIN restores Balanced");
+
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    editor->setSize (1520, 1100);
+
+    const UiFocusMode modes[] = {
+        UiFocusMode::Balanced, UiFocusMode::NoteLaneMax, UiFocusMode::MixerMax, UiFocusMode::FxRackMax
+    };
+
+    for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
+    {
+        processor.setKitConfig (static_cast<drumminator::KitConfig> (kit));
+        int balancedGridH = 0, balancedMixerSlider = 0, balancedFxSlider = 0;
+        int noteMaxGridH = 0, mixerMaxSlider = 0, fxMaxSlider = 0;
+
+        for (auto mode : modes)
+        {
+            processor.setUiFocusMode (mode);
+            editor->resized();
+
+            PatternGrid* grid = nullptr;
+            MixerStrip* mixer = nullptr;
+            FxRack* fx = nullptr;
+            for (auto* child : editor->getChildren())
+            {
+                if (grid == nullptr) grid = dynamic_cast<PatternGrid*> (child);
+                if (mixer == nullptr) mixer = dynamic_cast<MixerStrip*> (child);
+                if (fx == nullptr) fx = dynamic_cast<FxRack*> (child);
+            }
+            expect (grid != nullptr && mixer != nullptr && fx != nullptr, "editor exposes the three focus zones");
+            if (grid == nullptr || mixer == nullptr || fx == nullptr)
+                return;
+
+            expect (grid->getHeight() > 0 && mixer->getHeight() > 0 && fx->getHeight() > 0,
+                    "focus zones keep positive heights");
+            expect (! grid->getBounds().intersects (mixer->getBounds())
+                        && ! mixer->getBounds().intersects (fx->getBounds())
+                        && ! grid->getBounds().intersects (fx->getBounds()),
+                    "focus zones do not overlap");
+            expect (boundsInside (grid->getLocalBounds(), grid->focusButtonBounds()), "note lane MAX/MIN stays visible");
+            expect (boundsInside (mixer->getLocalBounds(), mixer->focusButtonBounds()), "mixer MAX/MIN stays visible");
+            expect (boundsInside (fx->getLocalBounds(), fx->focusButtonBounds()), "FX MAX/MIN stays visible");
+
+            for (auto piece : processor.visiblePieces())
+            {
+                const int i = static_cast<int> (piece);
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelMuteBounds (i)),
+                        "mixer Mute stays visible and clickable");
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelSoloBounds (i)),
+                        "mixer Solo stays visible and clickable");
+                expect (boundsInside (mixer->getLocalBounds(), mixer->channelLedBounds (i)),
+                        "mixer hot/clip LED stays visible");
+            }
+
+            juce::ToggleButton* bypasses[] = {
+                &fx->bypassButton(), &fx->driveToggle(), &fx->distToggle(),
+                &fx->punchToggle(), &fx->roomToggle(), &fx->eqToggle()
+            };
+            for (auto* toggle : bypasses)
+                expect (toggle->isVisible() && boundsInside (fx->getLocalBounds(), toggle->getBounds()),
+                        "FX bypass/on-off controls stay visible and clickable");
+            for (int band = 0; band < DrumminatorProcessor::kEqBands; ++band)
+                expect (boundsInside (fx->getLocalBounds(), fx->eqLedBounds (band)), "EQ hot LED stays visible");
+            expect (boundsInside (fx->getLocalBounds(), fx->limiterLedBounds()), "limiter GR LED stays visible");
+
+            if (mode == UiFocusMode::Balanced)
+            {
+                balancedGridH = grid->getHeight();
+                balancedMixerSlider = mixer->shortestVisibleLevelSliderHeight();
+                balancedFxSlider = fx->shortestEqSliderHeight();
+            }
+            if (mode == UiFocusMode::NoteLaneMax)
+                noteMaxGridH = grid->getHeight();
+            if (mode == UiFocusMode::MixerMax)
+                mixerMaxSlider = mixer->shortestVisibleLevelSliderHeight();
+            if (mode == UiFocusMode::FxRackMax)
+                fxMaxSlider = fx->shortestEqSliderHeight();
+
+            if (mode == UiFocusMode::NoteLaneMax || mode == UiFocusMode::FxRackMax)
+                expect (mixer->isCompact(), "mixer collapses when another zone is maximized");
+            if (mode == UiFocusMode::NoteLaneMax || mode == UiFocusMode::MixerMax)
+                expect (fx->isCompact(), "FX rack collapses when another zone is maximized");
+            if (mode == UiFocusMode::MixerMax || mode == UiFocusMode::FxRackMax)
+                expect (grid->isCompact(), "note lane collapses when another zone is maximized");
+        }
+
+        expect (noteMaxGridH > balancedGridH + 80, "maximized note lane is substantially taller than Balanced");
+        expect (mixerMaxSlider >= 160, "maximized mixer faders have generous full-height travel");
+        expect (mixerMaxSlider > balancedMixerSlider + 40, "maximized mixer faders are taller than Balanced");
+        expect (fxMaxSlider > balancedFxSlider + 40, "maximized FX sliders are taller than Balanced");
+        expect (fxMaxSlider >= 160, "maximized FX sliders have generous full-height travel");
+    }
+}
+
+void testOutputLegendMappingAndHeaderButtons()
+{
+    DrumminatorProcessor processor;
+    expect (processor.getBusCount (false) == drumminator::kPieceCount + 1, "main mix plus one aux bus per piece");
+    auto rows = drumminator::makeOutputLegend (processor);
+    expect ((int) rows.size() == processor.getBusCount (false), "legend row count matches output buses");
+    for (int i = 0; i < processor.getBusCount (false); ++i)
+    {
+        auto* bus = processor.getBus (false, i);
+        expect (bus != nullptr, "output bus exists");
+        if (bus == nullptr)
+            continue;
+        expect (rows[static_cast<size_t> (i)].busIndex == i, "legend bus index");
+        expect (rows[static_cast<size_t> (i)].busName == bus->getName(), "legend bus name matches processor");
+        expect (rows[static_cast<size_t> (i)].leftChannel == i * 2 + 1, "legend left channel is 1-based pair start");
+        expect (rows[static_cast<size_t> (i)].rightChannel == i * 2 + 2, "legend right channel is 1-based pair end");
+        expect (rows[static_cast<size_t> (i)].pairLabel == drumminator::outputPairLabel (i * 2 + 1, i * 2 + 2),
+                "legend pair label uses 1-2, 3-4 numbering");
+    }
+    expect (rows.front().mainMix && rows.front().busName == "Main Out" && rows.front().instrumentName == "Main Mix",
+            "Out 1-2 is Main Mix from the Main Out bus");
+    expect (rows.front().pairLabel == drumminator::outputPairLabel (1, 2), "main pair label");
+    expect (rows[1].instrumentName == "Kick" && rows[1].pairLabel == drumminator::outputPairLabel (3, 4),
+            "Kick maps to Out 3-4");
+    expect (rows[2].instrumentName == "Snare" && rows[2].pairLabel == drumminator::outputPairLabel (5, 6),
+            "Snare maps to Out 5-6");
+    expect (drumminator::outputLegendFooter().contains ("Aux outputs run in parallel with Out"),
+            "legend footer describes parallel aux outs");
+
+    processor.setKitConfig (drumminator::KitConfig::FourTom);
+    auto fourTom = drumminator::makeOutputLegend (processor);
+    bool sawSixTomTag = false, sawMaxTag = false, kickActive = false;
+    for (const auto& row : fourTom)
+    {
+        if (row.instrumentName == "Kick")
+            kickActive = row.activeInKit;
+        if (row.instrumentName == "Rack Tom 0")
+        {
+            expect (! row.activeInKit && row.kitTag == "6-Tom", "4-Tom dims Rack Tom 0 with 6-Tom tag");
+            sawSixTomTag = true;
+        }
+        if (row.instrumentName == "Octoban")
+        {
+            expect (! row.activeInKit && row.kitTag == "Max", "4-Tom dims Octoban with Max tag");
+            sawMaxTag = true;
+        }
+    }
+    expect (kickActive && sawSixTomTag && sawMaxTag, "kit tags appear for inactive aux instruments");
+
+    processor.setKitConfig (drumminator::KitConfig::Maximalist);
+    auto maximalist = drumminator::makeOutputLegend (processor);
+    for (const auto& row : maximalist)
+        if (! row.mainMix)
+            expect (row.activeInKit && row.kitTag.isEmpty(), "maximalist marks every aux instrument active");
+
+    processor.prepareToPlay (44100.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    const UiFocusMode modes[] = {
+        UiFocusMode::Balanced, UiFocusMode::NoteLaneMax, UiFocusMode::MixerMax, UiFocusMode::FxRackMax
+    };
+    const int sizes[][2] = { { 1520, 1100 }, { 1280, 980 } };
+
+    for (const auto& size : sizes)
+    {
+        editor->setSize (size[0], size[1]);
+        for (auto mode : modes)
+        {
+            processor.setUiFocusMode (mode);
+            editor->resized();
+
+            auto* play = findDescendantWithID (*editor, "playButton");
+            auto* stop = findDescendantWithID (*editor, "stopButton");
+            auto* mute = findDescendantWithID (*editor, "muteButton");
+            auto* outs = findDescendantWithID (*editor, "outsButton");
+            auto* about = findDescendantWithID (*editor, "aboutButton");
+            expect (play != nullptr && stop != nullptr && mute != nullptr && outs != nullptr && about != nullptr,
+                    "header transport, MUTE, OUTS, and About buttons exist");
+            if (play == nullptr || stop == nullptr || mute == nullptr || outs == nullptr || about == nullptr)
+                continue;
+
+            const auto playBounds = play->getBounds();
+            const auto stopBounds = stop->getBounds();
+            const auto muteBounds = mute->getBounds();
+            const auto outsBounds = outs->getBounds();
+            const auto aboutBounds = about->getBounds();
+            expect (outs->isVisible() && about->isVisible() && mute->isVisible(), "OUTS, About, and MUTE are visible");
+            expect (outsBounds.getWidth() > 0 && outsBounds.getHeight() > 0, "OUTS has valid bounds");
+            expect (aboutBounds.getWidth() > 0 && aboutBounds.getHeight() > 0, "About has valid bounds");
+            expect (editor->getLocalBounds().contains (outsBounds), "OUTS stays inside the editor");
+            expect (editor->getLocalBounds().contains (aboutBounds), "About stays inside the editor");
+            expect (outsBounds.getBottom() <= 58 && aboutBounds.getBottom() <= 58, "OUTS and About sit in the header");
+            expect (! outsBounds.intersects (aboutBounds), "OUTS and About bounds do not overlap");
+            expect (! outsBounds.intersects (muteBounds), "OUTS does not overlap MUTE");
+            expect (! aboutBounds.intersects (muteBounds), "About does not overlap MUTE");
+            expect (! outsBounds.intersects (playBounds) && ! outsBounds.intersects (stopBounds),
+                    "OUTS does not overlap Play or Stop");
+            expect (outsBounds.getRight() <= aboutBounds.getX(), "OUTS sits immediately left of About");
+            expect (aboutBounds.getX() - outsBounds.getRight() <= 12, "OUTS is next to About");
+            expect (outsBounds.getWidth() >= 56, "OUTS is wide enough that the label does not clip");
+            expect (muteBounds.getRight() < outsBounds.getX(), "MUTE stays left of OUTS");
+        }
+    }
+    editor.reset();
 }
 
 } // namespace
@@ -252,106 +824,13 @@ int main()
     processor.setKitConfig (drumminator::KitConfig::Maximalist);
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
 
-    {
-        expect (processor.getBusCount (false) == drumminator::kPieceCount + 1, "main mix plus one aux bus per piece");
-        auto rows = drumminator::makeOutputLegend (processor);
-        expect ((int) rows.size() == processor.getBusCount (false), "legend row count matches output buses");
-        for (int i = 0; i < processor.getBusCount (false); ++i)
-        {
-            auto* bus = processor.getBus (false, i);
-            expect (bus != nullptr, "output bus exists");
-            if (bus == nullptr)
-                continue;
-            expect (rows[static_cast<size_t> (i)].busIndex == i, "legend bus index");
-            expect (rows[static_cast<size_t> (i)].busName == bus->getName(), "legend bus name matches processor");
-            expect (rows[static_cast<size_t> (i)].leftChannel == i * 2 + 1, "legend left channel is 1-based pair start");
-            expect (rows[static_cast<size_t> (i)].rightChannel == i * 2 + 2, "legend right channel is 1-based pair end");
-            expect (rows[static_cast<size_t> (i)].pairLabel == drumminator::outputPairLabel (i * 2 + 1, i * 2 + 2),
-                    "legend pair label uses 1-2, 3-4 numbering");
-        }
-        expect (rows.front().mainMix && rows.front().instrumentName == "Main Mix", "Out 1-2 is Main Mix");
-        expect (rows.front().pairLabel == drumminator::outputPairLabel (1, 2), "main pair label");
-        expect (rows[1].instrumentName == "Kick" && rows[1].pairLabel == drumminator::outputPairLabel (3, 4),
-                "Kick maps to Out 3-4");
-        expect (rows[2].instrumentName == "Snare" && rows[2].pairLabel == drumminator::outputPairLabel (5, 6),
-                "Snare maps to Out 5-6");
-        expect (drumminator::outputLegendFooter().contains ("Aux outputs run in parallel with Out"),
-                "legend footer describes parallel aux outs");
-
-        processor.setKitConfig (drumminator::KitConfig::FourTom);
-        auto fourTom = drumminator::makeOutputLegend (processor);
-        bool sawSixTomTag = false, sawMaxTag = false, kickActive = false;
-        for (const auto& row : fourTom)
-        {
-            if (row.instrumentName == "Kick")
-                kickActive = row.activeInKit;
-            if (row.instrumentName == "Rack Tom 0")
-            {
-                expect (! row.activeInKit && row.kitTag == "6-Tom", "4-Tom dims Rack Tom 0 with 6-Tom tag");
-                sawSixTomTag = true;
-            }
-            if (row.instrumentName == "Octoban")
-            {
-                expect (! row.activeInKit && row.kitTag == "Max", "4-Tom dims Octoban with Max tag");
-                sawMaxTag = true;
-            }
-        }
-        expect (kickActive && sawSixTomTag && sawMaxTag, "kit tags appear for inactive aux instruments");
-
-        processor.setKitConfig (drumminator::KitConfig::Maximalist);
-        auto maximalist = drumminator::makeOutputLegend (processor);
-        for (const auto& row : maximalist)
-            if (! row.mainMix)
-                expect (row.activeInKit && row.kitTag.isEmpty(), "maximalist marks every aux instrument active");
-    }
-
-    {
-        DrumminatorProcessor editorProcessor;
-        std::unique_ptr<juce::AudioProcessorEditor> editor (editorProcessor.createEditor());
-        editor->setSize (1520, 980);
-        auto* outs = findDescendantWithID (*editor, "outsButton");
-        auto* about = findDescendantWithID (*editor, "aboutButton");
-        expect (outs != nullptr && about != nullptr, "OUTS and About buttons exist");
-        if (outs != nullptr && about != nullptr)
-        {
-            const auto outsBounds = outs->getBounds();
-            const auto aboutBounds = about->getBounds();
-            expect (outs->isVisible() && about->isVisible(), "OUTS and About are visible");
-            expect (outsBounds.getWidth() > 0 && outsBounds.getHeight() > 0, "OUTS has valid bounds");
-            expect (aboutBounds.getWidth() > 0 && aboutBounds.getHeight() > 0, "About has valid bounds");
-            expect (editor->getLocalBounds().contains (outsBounds), "OUTS stays inside the editor");
-            expect (editor->getLocalBounds().contains (aboutBounds), "About stays inside the editor");
-            expect (outsBounds.getBottom() <= 58 && aboutBounds.getBottom() <= 58, "OUTS and About sit in the header");
-            expect (! outsBounds.intersects (aboutBounds), "OUTS and About bounds do not overlap");
-            expect (outsBounds.getRight() <= aboutBounds.getX(), "OUTS sits immediately left of About");
-            expect (aboutBounds.getX() - outsBounds.getRight() <= 12, "OUTS is next to About");
-            expect (outsBounds.getWidth() >= 56, "OUTS is wide enough that the label does not clip");
-        }
-        editor.reset();
-    }
-
-    {
-        DrumminatorProcessor auxProcessor;
-        expect (auxProcessor.enableAuxOutputsForTest(), "aux buses can be enabled");
-        auxProcessor.prepareToPlay (44100.0, 512);
-        juce::AudioBuffer<float> auxAudio (auxProcessor.getTotalNumOutputChannels(), 512);
-        juce::MidiBuffer kickHit;
-        kickHit.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
-        auxProcessor.renderTestBlock (auxAudio, kickHit, true, 0.0);
-        expect (auxAudio.getNumChannels() >= 4, "enabled aux layout exposes extra channels");
-        expect (peakOf (auxAudio) > 0.001f, "main mix still plays with aux enabled");
-        float kickPeak = 0.f;
-        float snarePeak = 0.f;
-        for (int i = 0; i < auxAudio.getNumSamples(); ++i)
-        {
-            kickPeak = juce::jmax (kickPeak, std::abs (auxAudio.getSample (2, i)), std::abs (auxAudio.getSample (3, i)));
-            if (auxAudio.getNumChannels() > 5)
-                snarePeak = juce::jmax (snarePeak, std::abs (auxAudio.getSample (4, i)), std::abs (auxAudio.getSample (5, i)));
-        }
-        expect (kickPeak > 0.001f, "Kick aux Out 3-4 carries kick audio");
-        expect (snarePeak < kickPeak, "Snare aux stays quieter than Kick on a kick-only hit");
-        expect (finiteBuffer (auxAudio), "aux render finite");
-    }
+    testStandalonePatternPlayback();
+    testHostStoppedInternalPlayAndMidiPriority();
+    testMasterMuteParameterAndSilence();
+    testAuxBusRoutingAndLayouts();
+    testMixerAndFxSliderLayout();
+    testFocusModes();
+    testOutputLegendMappingAndHeaderButtons();
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";

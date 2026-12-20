@@ -1,6 +1,8 @@
 #include "Ui/MixerStrip.h"
 #include "Ui/Theme.h"
 
+#include <limits>
+
 MixerStrip::MixerStrip (DrumminatorProcessor& p) : processor (p)
 {
     for (int i = 0; i < drumminator::kPieceCount; ++i)
@@ -38,9 +40,18 @@ MixerStrip::MixerStrip (DrumminatorProcessor& p) : processor (p)
         processor.setAudienceView (true);
         refresh();
     };
+    focusButton.onClick = [this] { processor.toggleUiFocus (UiFocusMode::MixerMax); };
     addAndMakeVisible (drummerButton);
     addAndMakeVisible (audienceButton);
+    addAndMakeVisible (focusButton);
     refresh();
+}
+
+void MixerStrip::syncFocusButton()
+{
+    const bool maximized = processor.getUiFocusMode() == UiFocusMode::MixerMax;
+    focusButton.setButtonText (maximized ? "MIN" : "MAX");
+    focusButton.setToggleState (maximized, juce::dontSendNotification);
 }
 
 void MixerStrip::refresh()
@@ -48,6 +59,7 @@ void MixerStrip::refresh()
     const bool audience = processor.getAudienceView();
     drummerButton.setToggleState (! audience, juce::dontSendNotification);
     audienceButton.setToggleState (audience, juce::dontSendNotification);
+    syncFocusButton();
     for (int i = 0; i < channels.size(); ++i)
     {
         const auto& ch = processor.channel (i);
@@ -57,7 +69,18 @@ void MixerStrip::refresh()
         channels[i]->mute.setToggleState (ch.mute, juce::dontSendNotification);
         channels[i]->solo.setToggleState (ch.solo, juce::dontSendNotification);
     }
+    resized();
     repaint();
+}
+
+juce::Rectangle<int> MixerStrip::channelColumn (int visibleIndex, int visibleCount) const
+{
+    auto area = getLocalBounds().reduced (8, 6);
+    area.removeFromTop (22);
+    area.removeFromRight (118);
+    const int count = juce::jmax (1, visibleCount);
+    const int w = juce::jmax (1, area.getWidth() / count);
+    return { area.getX() + visibleIndex * w, area.getY(), w, area.getHeight() };
 }
 
 void MixerStrip::paint (juce::Graphics& g)
@@ -70,73 +93,125 @@ void MixerStrip::paint (juce::Graphics& g)
     g.setFont (juce::Font (juce::FontOptions (11.0f)));
     g.drawText (processor.getAudienceView() ? "Audience perspective  |  stereo flipped"
                                             : "Drummer perspective  |  default L-to-R spread",
-                90, 8, 420, 16, juce::Justification::centredLeft);
+                90, 8, juce::jmax (80, getWidth() - 280), 16, juce::Justification::centredLeft);
 
-    auto area = getLocalBounds().reduced (8, 6);
-    area.removeFromTop (22);
-    area.removeFromRight (118);
     const auto visible = processor.visiblePieces();
     const int count = juce::jmax (1, (int) visible.size());
-    const int w = area.getWidth() / count;
+    const bool compact = isCompact();
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
         const bool show = drumminator::pieceVisible (processor.getKitConfig(), static_cast<drumminator::Piece> (i));
-        channels[static_cast<size_t> (i)]->level.setVisible (show);
-        channels[static_cast<size_t> (i)]->pan.setVisible (show);
-        channels[static_cast<size_t> (i)]->mute.setVisible (show);
-        channels[static_cast<size_t> (i)]->solo.setVisible (show);
+        channels[i]->level.setVisible (show);
+        channels[i]->pan.setVisible (show && ! compact);
+        channels[i]->mute.setVisible (show);
+        channels[i]->solo.setVisible (show);
     }
     for (int vi = 0; vi < count; ++vi)
     {
         const int i = static_cast<int> (visible[static_cast<size_t> (vi)]);
-        auto col = juce::Rectangle<int> (area.getX() + vi * w, area.getY(), w, area.getHeight());
+        auto col = channelColumn (vi, count);
         const auto& ch = processor.channel (i);
         const float pan = processor.getAudienceView() ? -ch.pan : ch.pan;
         auto labelRow = col.removeFromTop (16);
-        drumminator::theme::drawHotLed (g, juce::Rectangle<float> ((float) labelRow.getRight() - 12.f,
-                                                                   (float) labelRow.getY() + 3.f, 8.f, 8.f),
-                                        ch.peakDb);
+        channels[i]->name = labelRow;
+        channels[i]->led = { labelRow.getRight() - 12, labelRow.getY() + 3, 8, 8 };
+        drumminator::theme::drawHotLed (g, channels[i]->led.toFloat(), ch.peakDb);
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
         g.drawText (drumminator::pieceInfo (i).shortName, labelRow.withTrimmedRight (12), juce::Justification::centred);
-        g.setColour (drumminator::theme::textDim());
-        g.setFont (juce::Font (juce::FontOptions (9.5f)));
-        g.drawText (drumminator::panLabel (pan), col.getX(), col.getBottom() - 14, col.getWidth(), 12,
-                    juce::Justification::centred);
+        if (! compact)
+        {
+            auto dbRow = col.removeFromTop (14);
+            g.setColour (drumminator::theme::amber());
+            g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
+            g.drawText (drumminator::levelDbLabel (ch.level), dbRow, juce::Justification::centred);
+            g.setColour (drumminator::theme::textDim());
+            g.setFont (juce::Font (juce::FontOptions (9.5f)));
+            g.drawText (drumminator::panLabel (pan), col.getX(), col.getBottom() - 34, col.getWidth(), 12,
+                        juce::Justification::centred);
+        }
     }
 }
 
 void MixerStrip::resized()
 {
+    auto header = getLocalBounds().reduced (8, 6).removeFromTop (22);
+    focusButton.setBounds (header.removeFromRight (52).reduced (2, 1));
+
     auto area = getLocalBounds().reduced (8, 6);
     area.removeFromTop (22);
     auto side = area.removeFromRight (118);
-    drummerButton.setBounds (side.removeFromTop (28).reduced (4, 2));
-    audienceButton.setBounds (side.removeFromTop (28).reduced (4, 2));
+    const int sideH = isCompact() ? 20 : 28;
+    drummerButton.setBounds (side.removeFromTop (sideH).reduced (4, 1));
+    audienceButton.setBounds (side.removeFromTop (sideH).reduced (4, 1));
 
     const auto visible = processor.visiblePieces();
     const int count = juce::jmax (1, (int) visible.size());
-    const int w = area.getWidth() / count;
+    const bool compact = isCompact();
     for (int i = 0; i < channels.size(); ++i)
     {
         const bool show = drumminator::pieceVisible (processor.getKitConfig(), static_cast<drumminator::Piece> (i));
         channels[i]->level.setVisible (show);
-        channels[i]->pan.setVisible (show);
+        channels[i]->pan.setVisible (show && ! compact);
         channels[i]->mute.setVisible (show);
         channels[i]->solo.setVisible (show);
         if (! show)
+        {
+            channels[i]->led = {};
             continue;
+        }
         int vi = 0;
         for (int k = 0; k < count; ++k)
             if (static_cast<int> (visible[static_cast<size_t> (k)]) == i)
                 vi = k;
-        auto col = juce::Rectangle<int> (area.getX() + vi * w, area.getY(), w, area.getHeight()).reduced (2, 0);
-        col.removeFromTop (16);
-        col.removeFromBottom (14);
+        auto col = channelColumn (vi, count).reduced (2, 0);
+        auto labelRow = col.removeFromTop (16);
+        channels[i]->name = labelRow;
+        channels[i]->led = { labelRow.getRight() - 12, labelRow.getY() + 3, 8, 8 };
+        if (! compact)
+            col.removeFromTop (14);
         auto buttons = col.removeFromBottom (20);
         channels[i]->mute.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1));
         channels[i]->solo.setBounds (buttons.reduced (1));
-        channels[i]->pan.setBounds (col.removeFromBottom (34));
-        channels[i]->level.setBounds (col.reduced (6, 2));
+        if (! compact)
+        {
+            col.removeFromBottom (14);
+            channels[i]->pan.setBounds (col.removeFromBottom (34));
+        }
+        else
+        {
+            channels[i]->pan.setBounds ({});
+        }
+        channels[i]->level.setBounds (col.reduced (4, 1));
     }
+}
+
+int MixerStrip::shortestVisibleLevelSliderHeight() const
+{
+    int shortest = std::numeric_limits<int>::max();
+    for (int i = 0; i < channels.size(); ++i)
+        if (channels[i]->level.isVisible())
+            shortest = juce::jmin (shortest, channels[i]->level.getHeight());
+    return shortest == std::numeric_limits<int>::max() ? 0 : shortest;
+}
+
+juce::Rectangle<int> MixerStrip::channelLedBounds (int pieceIndex) const
+{
+    if (pieceIndex < 0 || pieceIndex >= channels.size())
+        return {};
+    return channels[pieceIndex]->led;
+}
+
+juce::Rectangle<int> MixerStrip::channelMuteBounds (int pieceIndex) const
+{
+    if (pieceIndex < 0 || pieceIndex >= channels.size())
+        return {};
+    return channels[pieceIndex]->mute.getBounds();
+}
+
+juce::Rectangle<int> MixerStrip::channelSoloBounds (int pieceIndex) const
+{
+    if (pieceIndex < 0 || pieceIndex >= channels.size())
+        return {};
+    return channels[pieceIndex]->solo.getBounds();
 }

@@ -6,16 +6,44 @@
 
 DrumminatorProcessor::BusesProperties DrumminatorProcessor::createBuses()
 {
-    auto buses = BusesProperties().withOutput ("Main Mix", juce::AudioChannelSet::stereo(), true);
+    auto buses = BusesProperties().withOutput ("Main Out", juce::AudioChannelSet::stereo(), true);
     for (int i = 0; i < drumminator::kPieceCount; ++i)
         buses = buses.withOutput (drumminator::pieceInfo (i).name,
                                   juce::AudioChannelSet::stereo(), false);
     return buses;
 }
 
+namespace {
+
+void copyPieceToBus (juce::AudioBuffer<float>& dest, const juce::AudioBuffer<float>& src, int numSamples)
+{
+    const int destChans = dest.getNumChannels();
+    if (destChans <= 0 || src.getNumSamples() < numSamples)
+        return;
+    if (destChans == 1)
+    {
+        dest.clear();
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float left = src.getSample (0, i);
+            const float right = src.getNumChannels() > 1 ? src.getSample (1, i) : left;
+            dest.setSample (0, i, 0.5f * (left + right));
+        }
+        return;
+    }
+    dest.copyFrom (0, 0, src, 0, 0, numSamples);
+    dest.copyFrom (1, 0, src, juce::jmin (1, src.getNumChannels() - 1), 0, numSamples);
+    for (int c = 2; c < destChans; ++c)
+        dest.clear (c, 0, numSamples);
+}
+}
+
 DrumminatorProcessor::DrumminatorProcessor()
     : AudioProcessor (createBuses())
 {
+    masterMuteParam = new juce::AudioParameterBool (juce::ParameterID { "masterMute", 1 },
+                                                   "Master Mute", false);
+    addParameter (masterMuteParam);
     applyDefaultPans();
     rebuildPattern();
     loadFactorySamples();
@@ -47,6 +75,7 @@ void DrumminatorProcessor::prepareToPlay (double sr, int samplesPerBlock)
     mixBuffer.setSize (2, samplesPerBlock);
     for (auto& piece : pieceBuffers)
         piece.setSize (2, samplesPerBlock);
+    muteGain = getMasterMute() ? 0.f : 1.f;
 }
 
 void DrumminatorProcessor::releaseResources()
@@ -73,14 +102,6 @@ bool DrumminatorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
         return false;
     }
     return true;
-}
-
-bool DrumminatorProcessor::enableAuxOutputsForTest()
-{
-    auto layout = getBusesLayout();
-    for (int i = 1; i < layout.outputBuses.size(); ++i)
-        layout.outputBuses.getReference (i) = juce::AudioChannelSet::stereo();
-    return setBusesLayout (layout);
 }
 
 drumminator::FxParams DrumminatorProcessor::currentFxParams() const
@@ -157,22 +178,42 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         mixBuffer.setSize (2, numSamples, false, false, true);
     mixBuffer.clear();
 
-    bool hostIsPlaying = playing.load();
-    double ppq = playhead.load();
+    // JUCE Standalone installs a playhead that reports isPlaying=false and
+    // provides neither BPM nor PPQ. DAWs also report stopped while the user
+    // auditions with the plugin Play button. Follow the host clock only while
+    // the host transport is actually running.
+    bool hostIsPlaying = false;
+    bool followHostClock = false;
+    double hostStep = internalStep;
     float currentBpm = bpm.load();
     if (auto* head = getPlayHead())
     {
         if (auto pos = head->getPosition())
         {
             hostIsPlaying = pos->getIsPlaying();
-            if (pos->getBpm())
-                currentBpm = (float) *pos->getBpm();
-            if (pos->getPpqPosition())
-                ppq = *pos->getPpqPosition() * (double) pattern.stepsPerBar / (double) juce::jmax (1, pattern.numerator);
-            bpm.store (currentBpm);
+            if (hostIsPlaying)
+            {
+                if (auto hostBpm = pos->getBpm())
+                    currentBpm = (float) *hostBpm;
+                if (auto ppqPosition = pos->getPpqPosition())
+                {
+                    followHostClock = true;
+                    hostStep = *ppqPosition * (double) pattern.stepsPerBar
+                               / (double) juce::jmax (1, pattern.numerator);
+                }
+                bpm.store (currentBpm);
+            }
         }
     }
     hostPlaying.store (hostIsPlaying);
+
+    const bool transportRunning = hostIsPlaying || playing.load();
+    const bool masterMuted = getMasterMute();
+    if (! hostIsPlaying && pendingRewind.exchange (false))
+    {
+        internalStep = 0.0;
+        playhead.store (0.0);
+    }
 
     bool incoming = false;
     juce::MidiBuffer outgoing;
@@ -183,7 +224,7 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         {
             incoming = true;
             const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber());
-            if (piece >= 0)
+            if (piece >= 0 && ! masterMuted)
             {
                 const auto& ch = channel (piece);
                 if (! ch.mute && (! anySolo() || ch.solo))
@@ -208,12 +249,16 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const double samplesPerStep = sampleRate / juce::jmax (1.0, stepsPerSecond);
     const double blockSteps = (double) numSamples / juce::jmax (1.0, samplesPerStep);
 
-    if (! midiMode && hostIsPlaying)
+    if (! midiMode && transportRunning)
     {
-        const double start = getPlayHead() != nullptr ? ppq : internalStep;
-        triggerPatternRange (start, start + blockSteps, outgoing, numSamples, samplesPerStep);
+        const double start = followHostClock ? hostStep : internalStep;
+        if (! masterMuted)
+            triggerPatternRange (start, start + blockSteps, outgoing, numSamples, samplesPerStep);
+        const double patternSteps = (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar);
         internalStep = start + blockSteps;
-        playhead.store (std::fmod (internalStep, (double) juce::jmax (1, pattern.bars * pattern.stepsPerBar)));
+        if (! followHostClock)
+            internalStep = std::fmod (internalStep, patternSteps);
+        playhead.store (std::fmod (internalStep, patternSteps));
     }
 
     midi.swapWith (outgoing);
@@ -250,53 +295,38 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int i = 0; i < kEqBands; ++i)
         fxState.eqPeakDb[static_cast<size_t> (i)] = drumminator::gainToDb (bandPeaks[static_cast<size_t> (i)]);
 
-    copyMainMixToBuffer (buffer, numSamples);
-    copyAuxBusesToBuffer (buffer, numSamples);
-}
-
-void DrumminatorProcessor::copyMainMixToBuffer (juce::AudioBuffer<float>& buffer, int numSamples)
-{
-    const int mainChans = juce::jmin (2, buffer.getNumChannels());
+    auto mainOut = getBusBuffer (buffer, false, 0);
+    const int mainChans = juce::jmin (mainOut.getNumChannels(), 2);
     for (int c = 0; c < mainChans; ++c)
-        buffer.copyFrom (c, 0, mixBuffer, juce::jmin (c, 1), 0, numSamples);
-}
+        mainOut.copyFrom (c, 0, mixBuffer, juce::jmin (c, 1), 0, numSamples);
 
-void DrumminatorProcessor::copyAuxBusesToBuffer (juce::AudioBuffer<float>& buffer, int numSamples)
-{
-    int channel = 2;
-    const int busCount = juce::jmin (getBusCount (false), drumminator::kPieceCount + 1);
-    for (int busIndex = 1; busIndex < busCount; ++busIndex)
+    for (int p = 0; p < drumminator::kPieceCount; ++p)
     {
-        auto* bus = getBus (false, busIndex);
+        auto* bus = getBus (false, p + 1);
         if (bus == nullptr || ! bus->isEnabled())
             continue;
+        auto aux = getBusBuffer (buffer, false, p + 1);
+        copyPieceToBus (aux, pieceBuffers[static_cast<size_t> (p)], numSamples);
+    }
 
-        const int busChans = bus->getNumberOfChannels();
-        if (busChans <= 0 || channel >= buffer.getNumChannels())
+    const float muteTarget = masterMuted ? 0.f : 1.f;
+    if (muteGain == muteTarget)
+    {
+        if (muteTarget <= 0.f)
+            buffer.clear();
+    }
+    else
+    {
+        const float step = 1.f / juce::jmax (1.f, 0.008f * (float) sampleRate);
+        for (int i = 0; i < numSamples; ++i)
         {
-            channel += juce::jmax (0, busChans);
-            continue;
+            if (muteGain < muteTarget)
+                muteGain = juce::jmin (muteTarget, muteGain + step);
+            else
+                muteGain = juce::jmax (muteTarget, muteGain - step);
+            for (int c = 0; c < buffer.getNumChannels(); ++c)
+                buffer.setSample (c, i, buffer.getSample (c, i) * muteGain);
         }
-
-        const auto& src = pieceBuffers[static_cast<size_t> (busIndex - 1)];
-        if (busChans == 1)
-        {
-            for (int i = 0; i < numSamples; ++i)
-            {
-                const float left = src.getSample (0, i);
-                const float right = src.getNumChannels() > 1 ? src.getSample (1, i) : left;
-                buffer.setSample (channel, i, 0.5f * (left + right));
-            }
-        }
-        else
-        {
-            const int copyChans = juce::jmin (2, busChans, buffer.getNumChannels() - channel);
-            for (int c = 0; c < copyChans; ++c)
-                buffer.copyFrom (channel + c, 0, src, juce::jmin (c, src.getNumChannels() - 1), 0, numSamples);
-            for (int c = 2; c < busChans && channel + c < buffer.getNumChannels(); ++c)
-                buffer.clear (channel + c, 0, numSamples);
-        }
-        channel += busChans;
     }
 }
 
@@ -304,9 +334,9 @@ void DrumminatorProcessor::renderTestBlock (juce::AudioBuffer<float>& buffer, ju
 {
     hostPlaying.store (hostPlay);
     playing.store (hostPlay);
+    internalStep = ppq;
     playhead.store (ppq);
-    auto* head = getPlayHead();
-    juce::ignoreUnused (head);
+    pendingRewind.store (false);
     processBlock (buffer, midi);
 }
 
@@ -428,9 +458,40 @@ void DrumminatorProcessor::resetSample (int index)
     sendChangeMessage();
 }
 
-void DrumminatorProcessor::play() { playing.store (true); sendChangeMessage(); }
-void DrumminatorProcessor::stop() { playing.store (false); sendChangeMessage(); }
+void DrumminatorProcessor::play()
+{
+    playing.store (true);
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::stop()
+{
+    playing.store (false);
+    pendingRewind.store (true);
+    playhead.store (0.0);
+    sendChangeMessage();
+}
 void DrumminatorProcessor::setBpm (float value) { bpm.store (juce::jlimit (40.f, 240.f, value)); }
+void DrumminatorProcessor::setMasterMute (bool muted)
+{
+    if (masterMuteParam == nullptr)
+        return;
+    masterMuteParam->setValueNotifyingHost (muted ? 1.f : 0.f);
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::setUiFocusMode (UiFocusMode mode)
+{
+    if (uiFocusMode == mode)
+        return;
+    uiFocusMode = mode;
+    sendChangeMessage();
+}
+
+void DrumminatorProcessor::toggleUiFocus (UiFocusMode zone)
+{
+    setUiFocusMode (uiFocusMode == zone ? UiFocusMode::Balanced : zone);
+}
 bool DrumminatorProcessor::isStandalone() const { return wrapperType == wrapperType_Standalone; }
 
 void DrumminatorProcessor::setGridSnap (drumminator::GridSnap snap) { gridSnap = snap; applySnap(); sendChangeMessage(); }
@@ -596,6 +657,7 @@ void DrumminatorProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("snap", (int) gridSnap, nullptr);
     state.setProperty ("ceiling", fxState.limiterCeilingDb, nullptr);
     state.setProperty ("masterBypass", fxState.masterBypass, nullptr);
+    state.setProperty ("masterMute", getMasterMute(), nullptr);
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
         juce::ValueTree ch ("Channel");
@@ -628,6 +690,7 @@ void DrumminatorProcessor::setStateInformation (const void* data, int sizeInByte
     gridSnap = static_cast<drumminator::GridSnap> ((int) tree.getProperty ("snap", 0));
     fxState.limiterCeilingDb = (float) tree.getProperty ("ceiling", -0.3f);
     fxState.masterBypass = (bool) tree.getProperty ("masterBypass", false);
+    setMasterMute ((bool) tree.getProperty ("masterMute", false));
     applyDefaultPans();
     for (int i = 0; i < tree.getNumChildren(); ++i)
     {
