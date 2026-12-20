@@ -26,7 +26,17 @@ PatternGrid::PatternGrid (DrumminatorProcessor& p) : processor (p)
         processor.setGridSnap (static_cast<drumminator::GridSnap> (snapBox.getSelectedId() - 1));
     };
     addAndMakeVisible (snapBox);
+    focusButton.onClick = [this] { processor.toggleUiFocus (UiFocusMode::NoteLaneMax); };
+    addAndMakeVisible (focusButton);
     syncTools();
+    syncFocusButton();
+}
+
+void PatternGrid::syncFocusButton()
+{
+    const bool maximized = processor.getUiFocusMode() == UiFocusMode::NoteLaneMax;
+    focusButton.setButtonText (maximized ? "MIN" : "MAX");
+    focusButton.setToggleState (maximized, juce::dontSendNotification);
 }
 
 void PatternGrid::syncTools()
@@ -42,6 +52,7 @@ void PatternGrid::syncTools()
 void PatternGrid::refresh()
 {
     syncTools();
+    syncFocusButton();
     repaint();
 }
 
@@ -51,7 +62,19 @@ PatternGrid::Layout PatternGrid::computeLayout() const
     const auto pattern = processor.getPattern();
     auto area = getLocalBounds().reduced (10, 8);
     layout.header = area.removeFromTop (28);
-    layout.velocity = area.removeFromBottom (36);
+    if (isCompact())
+    {
+        layout.velocity = {};
+        layout.barLabels = {};
+        layout.labels = {};
+        layout.grid = {};
+        layout.lanes = juce::jmax (1, (int) pattern.lanes.size());
+        layout.steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+        layout.laneH = 1.f;
+        layout.stepW = 1.f;
+        return layout;
+    }
+    layout.velocity = area.removeFromBottom (juce::jlimit (22, 36, area.getHeight() / 6));
     area.removeFromBottom (6);
     layout.barLabels = area.removeFromTop (14);
     layout.labels = area.removeFromLeft (62);
@@ -87,6 +110,7 @@ bool PatternGrid::hitTestVelocity (juce::Point<int> p, int& step) const
 void PatternGrid::resized()
 {
     auto header = computeLayout().header;
+    focusButton.setBounds (header.removeFromRight (52).reduced (2, 2));
     header.removeFromLeft (118);
     pencil.setBounds (header.removeFromLeft (68).reduced (2, 2));
     erase.setBounds (header.removeFromLeft (64).reduced (2, 2));
@@ -118,7 +142,10 @@ void PatternGrid::paint (juce::Graphics& g)
                     + "   " + drumminator::genreName (pattern.genre)
                     + "   " + drumminator::sectionName (pattern.section)
                     + "   " + juce::String (pattern.bars) + " bars",
-                layout.header, juce::Justification::centredRight);
+                layout.header.withTrimmedRight (56), juce::Justification::centredRight);
+
+    if (isCompact() || layout.grid.getHeight() <= 0)
+        return;
 
     for (int i = 0; i < layout.lanes; ++i)
     {
