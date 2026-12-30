@@ -18,6 +18,18 @@ enum class Genre : int
     HeavyRock,
     ProgMetal,
     ProgRock,
+    ClassicRock,
+    HardRock,
+    StandardMetal,
+    Solo,
+    Count
+};
+
+enum class GrooveDensity : int
+{
+    Space = 0,
+    Mid,
+    Full,
     Count
 };
 
@@ -69,7 +81,8 @@ enum class FillStyle : int
     Count
 };
 
-constexpr int kPresetsPerSection = 3;
+constexpr int kLegacyPresetsPerSection = 3;
+constexpr int kPresetsPerSection = 8;
 
 struct Hit
 {
@@ -98,6 +111,8 @@ struct Pattern
     FillStyle fillStyle = FillStyle::Auto;
     int fillBeats = 4;
     bool builtFill = false;
+    GrooveDensity density = GrooveDensity::Full;
+    int suggestedBpm = 148;
     std::vector<Lane> lanes;
 };
 
@@ -120,6 +135,10 @@ const char* turnaroundName (Turnaround turnaround);
 const char* gridSnapName (GridSnap snap);
 const char* fillStyleName (FillStyle style);
 const char* presetName (Genre genre, Section section, int preset);
+const char* densityName (GrooveDensity density);
+GrooveDensity presetDensity (Genre genre, Section section, int preset);
+int presetTempo (Genre genre, Section section, int preset);
+bool isLegacyFactoryPreset (Genre genre, int preset);
 int stepsPerBarForSnap (GridSnap snap, int numerator, int denominator);
 void remapPatternSnap (Pattern& pattern, int newStepsPerBar);
 

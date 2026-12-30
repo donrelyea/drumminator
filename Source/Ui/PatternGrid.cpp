@@ -141,6 +141,8 @@ void PatternGrid::paint (juce::Graphics& g)
     g.drawText (juce::String (pattern.numerator) + "/" + juce::String (pattern.denominator)
                     + "   " + drumminator::genreName (pattern.genre)
                     + "   " + drumminator::sectionName (pattern.section)
+                    + "   " + drumminator::presetName (pattern.genre, pattern.section, pattern.preset)
+                    + "   " + drumminator::densityName (pattern.density)
                     + "   " + juce::String (pattern.bars) + " bars",
                 layout.header.withTrimmedRight (56), juce::Justification::centredRight);
 

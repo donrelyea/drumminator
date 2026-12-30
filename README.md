@@ -7,9 +7,13 @@ Drum samples provided by DrumGizmo.org
 
 ## What it does
 
-- Nine metal and rock genres with Verse, Chorus, Breakdown / Bridge, Build,
-  Transition, and Intro / Outro live-drummer patterns, plus three named
-  presets per section (162 patterns).
+- Thirteen categories: the original nine metal and rock genres plus Classic Rock,
+  Hard Rock, Standard Metal with double-bass drums, and 1970s-style Solo pieces.
+  Each section has eight named presets tagged Space, Mid, or Full so sparse
+  beds and busy grooves are easy to tell apart. Original factory patterns stay
+  in slots 1–3; slots 4–8 on the original genres are sparser companions.
+- Standalone preset changes apply the suggested tempo for that groove. Host
+  sessions keep the DAW tempo.
 - Peart-inspired fill styles: Peart Cascade, Linear Burst, Double-Kick Ramp,
   Triplet Sweep, and Octoban Run.
 - Smart 2-bar and 4-bar build-to-fill, plus Off / Repeat Cue / Transition Cue /
@@ -40,7 +44,8 @@ Drum samples provided by DrumGizmo.org
 ## Reason workflow
 
 1. Load Drumminator on an instrument track.
-2. Choose genre, section, kit, bars, and turnaround.
+2. Choose genre, section, preset, kit, bars, and turnaround. Space presets leave
+   more room for guitars, bass, and vocals; Full presets are denser.
 3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
 4. Hit Play. Leave Source on **AUTO**, or pick **MIDI** / **PAT**. If the clip
    sends MIDI back into Drumminator, the header shows **MIDI IN** and the

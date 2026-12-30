@@ -438,8 +438,22 @@ void DrumminatorProcessor::applySnap()
     drumminator::remapPatternSnap (pattern, drumminator::stepsPerBarForSnap (gridSnap, pattern.numerator, pattern.denominator));
 }
 
-void DrumminatorProcessor::setGenre (drumminator::Genre g) { genre = g; rebuildPattern(); }
-void DrumminatorProcessor::setSection (drumminator::Section s) { section = s; rebuildPattern(); }
+void DrumminatorProcessor::setGenre (drumminator::Genre g)
+{
+    genre = static_cast<drumminator::Genre> (juce::jlimit (0, (int) drumminator::Genre::Count - 1, (int) g));
+    if (genre == drumminator::Genre::Solo)
+        bars = 8;
+    if (isStandalone())
+        setBpm ((float) drumminator::presetTempo (genre, section, preset));
+    rebuildPattern();
+}
+void DrumminatorProcessor::setSection (drumminator::Section s)
+{
+    section = static_cast<drumminator::Section> (juce::jlimit (0, (int) drumminator::Section::Count - 1, (int) s));
+    if (isStandalone())
+        setBpm ((float) drumminator::presetTempo (genre, section, preset));
+    rebuildPattern();
+}
 void DrumminatorProcessor::setBars (int b) { bars = juce::jlimit (1, 8, b); rebuildPattern(); }
 void DrumminatorProcessor::setTurnaround (drumminator::Turnaround t) { turnaround = t; rebuildPattern(); }
 void DrumminatorProcessor::setFillChoice (int beats) { fillChoice = beats; rebuildPattern(); }
@@ -454,6 +468,8 @@ void DrumminatorProcessor::setKitConfig (drumminator::KitConfig config)
 void DrumminatorProcessor::setPreset (int presetIndex)
 {
     preset = juce::jlimit (0, drumminator::kPresetsPerSection - 1, presetIndex);
+    if (isStandalone())
+        setBpm ((float) drumminator::presetTempo (genre, section, preset));
     rebuildPattern();
 }
 
@@ -744,10 +760,13 @@ void DrumminatorProcessor::setStateInformation (const void* data, int sizeInByte
     auto tree = juce::ValueTree::readFromData (data, (size_t) sizeInBytes);
     if (! tree.isValid())
         return;
-    genre = static_cast<drumminator::Genre> ((int) tree.getProperty ("genre", 0));
-    section = static_cast<drumminator::Section> ((int) tree.getProperty ("section", 0));
-    kitConfig = static_cast<drumminator::KitConfig> ((int) tree.getProperty ("kit", 0));
-    preset = (int) tree.getProperty ("preset", 0);
+    genre = static_cast<drumminator::Genre> (juce::jlimit (0, (int) drumminator::Genre::Count - 1,
+                                                         (int) tree.getProperty ("genre", 0)));
+    section = static_cast<drumminator::Section> (juce::jlimit (0, (int) drumminator::Section::Count - 1,
+                                                             (int) tree.getProperty ("section", 0)));
+    kitConfig = static_cast<drumminator::KitConfig> (juce::jlimit (0, (int) drumminator::KitConfig::Count - 1,
+                                                                (int) tree.getProperty ("kit", 0)));
+    preset = juce::jlimit (0, drumminator::kPresetsPerSection - 1, (int) tree.getProperty ("preset", 0));
     fillStyle = static_cast<drumminator::FillStyle> ((int) tree.getProperty ("fillStyle", 0));
     bars = (int) tree.getProperty ("bars", 4);
     turnaround = static_cast<drumminator::Turnaround> ((int) tree.getProperty ("turnaround", 3));
