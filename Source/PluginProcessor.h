@@ -113,6 +113,7 @@ public:
     bool getMasterMute() const { return masterMuteParam != nullptr && masterMuteParam->get(); }
     juce::AudioParameterBool* getMasterMuteParameter() const { return masterMuteParam; }
     SourceMode getSourceMode() const;
+    int getNoteOffset() const { return noteOffset; }
     juce::AudioParameterChoice* getSourceModeParameter() const { return sourceModeParam; }
     UiFocusMode getUiFocusMode() const { return uiFocusMode; }
     float getBpm() const { return bpm.load(); }
@@ -145,6 +146,7 @@ public:
     void setBpm (float value);
     void setMasterMute (bool muted);
     void setSourceMode (SourceMode mode);
+    void setNoteOffset (int semitones);
     void setUiFocusMode (UiFocusMode mode);
     void toggleUiFocus (UiFocusMode zone);
     bool isStandalone() const;
@@ -204,6 +206,7 @@ private:
     std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
     juce::AudioParameterBool* masterMuteParam = nullptr;
     juce::AudioParameterChoice* sourceModeParam = nullptr;
+    int noteOffset = drumminator::kReasonNoteOffset;
     UiFocusMode uiFocusMode = UiFocusMode::Balanced;
     float muteGain = 1.f;
     double sampleRate = 44100.0;

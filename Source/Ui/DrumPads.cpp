@@ -32,7 +32,10 @@ void DrumPads::refresh()
     visible = processor.visiblePieces();
     const auto& info = drumminator::pieceInfo (processor.getSelectedPiece());
     const auto& ch = processor.channel (processor.getSelectedPiece());
-    selectedLabel.setText (juce::String (info.name) + "  |  " + ch.sampleName
+    selectedLabel.setText (juce::String (info.name) + "  "
+                               + drumminator::padNoteLabel (static_cast<drumminator::Piece> (processor.getSelectedPiece()),
+                                                            processor.getNoteOffset())
+                               + "  |  " + ch.sampleName
                                + (ch.customSample ? "  (custom)" : "  (default kit)"),
                            juce::dontSendNotification);
     repaint();
@@ -82,7 +85,7 @@ void DrumPads::paint (juce::Graphics& g)
         g.setColour (selected ? colour : drumminator::theme::gunmetal());
         g.drawRoundedRectangle (r.reduced (0.6f), 6.f, selected ? 1.8f : 1.1f);
 
-        auto disc = r.reduced (10.f, 8.f).withTrimmedBottom (16.f);
+        auto disc = r.reduced (10.f, 8.f).withTrimmedBottom (28.f);
         const float d = juce::jmin (disc.getWidth(), disc.getHeight());
         auto circle = juce::Rectangle<float> (0, 0, d, d).withCentre (disc.getCentre());
         g.setColour (drumminator::theme::obsidian());
@@ -94,8 +97,13 @@ void DrumPads::paint (juce::Graphics& g)
 
         g.setColour (drumminator::theme::text());
         g.setFont (juce::Font (juce::FontOptions (10.0f, juce::Font::bold)));
-        g.drawText (drumminator::pieceInfo (piece).shortName, r.removeFromBottom (16.f).toNearestInt(),
+        auto nameRow = r.removeFromBottom (16.f);
+        g.drawText (drumminator::pieceInfo (piece).shortName, nameRow.toNearestInt(),
                     juce::Justification::centred);
+        g.setColour (drumminator::theme::amber());
+        g.setFont (juce::Font (juce::FontOptions (9.0f, juce::Font::bold)));
+        g.drawText (drumminator::padNoteLabel (static_cast<drumminator::Piece> (piece), processor.getNoteOffset()),
+                    r.removeFromBottom (12.f).toNearestInt(), juce::Justification::centred);
     }
 }
 

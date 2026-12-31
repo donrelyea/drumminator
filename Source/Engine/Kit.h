@@ -61,7 +61,11 @@ const char* kitConfigName (KitConfig config);
 std::vector<Piece> visiblePieces (KitConfig config);
 std::vector<Piece> tomPieces (KitConfig config);
 bool pieceVisible (KitConfig config, Piece piece);
-int pieceIndexForMidi (int midiNote);
+constexpr int kReasonNoteOffset = 12;
+int midiNoteForPiece (Piece piece, int noteOffset = 0);
+int pieceIndexForMidi (int midiNote, int noteOffset = 0);
+const char* reasonNoteName (int midiNote);
+juce::String padNoteLabel (Piece piece, int noteOffset);
 float defaultPanFor (KitConfig config, Piece piece);
 
 } // namespace drumminator

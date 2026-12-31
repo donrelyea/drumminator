@@ -1,6 +1,7 @@
 #include "Engine/Kit.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace drumminator {
 
@@ -106,8 +107,19 @@ std::vector<Piece> visiblePieces (KitConfig config)
     return out;
 }
 
-int pieceIndexForMidi (int midiNote)
+int midiNoteForPiece (Piece piece, int noteOffset)
 {
+    const int note = pieceInfo (piece).midiNote + noteOffset;
+    if (note < 0 || note > 127)
+        return -1;
+    return note;
+}
+
+int pieceIndexForMidi (int midiNote, int noteOffset)
+{
+    midiNote -= noteOffset;
+    if (midiNote < 0 || midiNote > 127)
+        return -1;
     if (midiNote == 40)
         return static_cast<int> (Piece::Snare);
     if (midiNote == 46)
@@ -116,6 +128,25 @@ int pieceIndexForMidi (int midiNote)
         if (kPieces[i].midiNote == midiNote)
             return i;
     return -1;
+}
+
+const char* reasonNoteName (int midiNote)
+{
+    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    static thread_local char text[8];
+    midiNote = juce::jlimit (0, 127, midiNote);
+    // Reason labels middle C (MIDI 60) as C3.
+    const int octave = midiNote / 12 - 2;
+    std::snprintf (text, sizeof (text), "%s%d", names[midiNote % 12], octave);
+    return text;
+}
+
+juce::String padNoteLabel (Piece piece, int noteOffset)
+{
+    const int note = midiNoteForPiece (piece, noteOffset);
+    if (note < 0)
+        return {};
+    return reasonNoteName (note);
 }
 
 float defaultPanFor (KitConfig config, Piece piece)
