@@ -41,6 +41,7 @@ private:
 
     juce::Label title, version, bpmReadout, status, sourceLabel;
     juce::TextButton playButton { "Play" }, stopButton { "Stop" }, muteButton { "MUTE" }, outsButton { "OUTS" }, aboutButton { "About" };
+    juce::TextButton autoModeButton { "AUTO" }, midiModeButton { "MIDI" }, patModeButton { "PAT" };
     juce::ComboBox genreBox, sectionBox, presetBox, barsBox, turnaroundBox, fillBox, fillStyleBox, kitBox;
     juce::Slider bpmSlider;
     std::unique_ptr<DragMidiButton> dragPattern, dragLoop, dragFill;

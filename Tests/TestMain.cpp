@@ -593,9 +593,16 @@ void testOutputLegendMappingAndHeaderButtons()
             auto* mute = findDescendantWithID (*editor, "muteButton");
             auto* outs = findDescendantWithID (*editor, "outsButton");
             auto* about = findDescendantWithID (*editor, "aboutButton");
+            auto* sourceLabel = findDescendantWithID (*editor, "sourceLabel");
+            auto* sourceAuto = findDescendantWithID (*editor, "sourceModeAuto");
+            auto* sourceMidi = findDescendantWithID (*editor, "sourceModeMidi");
+            auto* sourcePat = findDescendantWithID (*editor, "sourceModePat");
             expect (play != nullptr && stop != nullptr && mute != nullptr && outs != nullptr && about != nullptr,
                     "header transport, MUTE, OUTS, and About buttons exist");
-            if (play == nullptr || stop == nullptr || mute == nullptr || outs == nullptr || about == nullptr)
+            expect (sourceLabel != nullptr && sourceAuto != nullptr && sourceMidi != nullptr && sourcePat != nullptr,
+                    "header MIDI/PATTERN pill and AUTO/MIDI/PAT source mode controls exist");
+            if (play == nullptr || stop == nullptr || mute == nullptr || outs == nullptr || about == nullptr
+                || sourceLabel == nullptr || sourceAuto == nullptr || sourceMidi == nullptr || sourcePat == nullptr)
                 continue;
 
             const auto playBounds = play->getBounds();
@@ -603,17 +610,51 @@ void testOutputLegendMappingAndHeaderButtons()
             const auto muteBounds = mute->getBounds();
             const auto outsBounds = outs->getBounds();
             const auto aboutBounds = about->getBounds();
+            const auto sourceLabelBounds = sourceLabel->getBounds();
+            const auto sourceAutoBounds = sourceAuto->getBounds();
+            const auto sourceMidiBounds = sourceMidi->getBounds();
+            const auto sourcePatBounds = sourcePat->getBounds();
             expect (outs->isVisible() && about->isVisible() && mute->isVisible(), "OUTS, About, and MUTE are visible");
+            expect (sourceAuto->isVisible() && sourceMidi->isVisible() && sourcePat->isVisible(),
+                    "AUTO, MIDI, and PAT source mode buttons are visible");
             expect (outsBounds.getWidth() > 0 && outsBounds.getHeight() > 0, "OUTS has valid bounds");
             expect (aboutBounds.getWidth() > 0 && aboutBounds.getHeight() > 0, "About has valid bounds");
+            expect (sourceAutoBounds.getWidth() > 0 && sourceAutoBounds.getHeight() > 0, "AUTO has valid bounds");
+            expect (sourceMidiBounds.getWidth() > 0 && sourceMidiBounds.getHeight() > 0, "MIDI source button has valid bounds");
+            expect (sourcePatBounds.getWidth() > 0 && sourcePatBounds.getHeight() > 0, "PAT has valid bounds");
             expect (editor->getLocalBounds().contains (outsBounds), "OUTS stays inside the editor");
             expect (editor->getLocalBounds().contains (aboutBounds), "About stays inside the editor");
+            expect (editor->getLocalBounds().contains (sourceAutoBounds)
+                        && editor->getLocalBounds().contains (sourceMidiBounds)
+                        && editor->getLocalBounds().contains (sourcePatBounds),
+                    "source mode buttons stay inside the editor");
             expect (outsBounds.getBottom() <= 58 && aboutBounds.getBottom() <= 58, "OUTS and About sit in the header");
+            expect (sourceAutoBounds.getBottom() <= 58 && sourceMidiBounds.getBottom() <= 58
+                        && sourcePatBounds.getBottom() <= 58,
+                    "source mode buttons sit in the header");
             expect (! outsBounds.intersects (aboutBounds), "OUTS and About bounds do not overlap");
             expect (! outsBounds.intersects (muteBounds), "OUTS does not overlap MUTE");
             expect (! aboutBounds.intersects (muteBounds), "About does not overlap MUTE");
             expect (! outsBounds.intersects (playBounds) && ! outsBounds.intersects (stopBounds),
                     "OUTS does not overlap Play or Stop");
+            expect (! sourceAutoBounds.intersects (muteBounds) && ! sourceMidiBounds.intersects (muteBounds)
+                        && ! sourcePatBounds.intersects (muteBounds),
+                    "source mode buttons do not overlap MUTE");
+            expect (! sourceAutoBounds.intersects (outsBounds) && ! sourceMidiBounds.intersects (outsBounds)
+                        && ! sourcePatBounds.intersects (outsBounds),
+                    "source mode buttons do not overlap OUTS");
+            expect (! sourceAutoBounds.intersects (aboutBounds) && ! sourceMidiBounds.intersects (aboutBounds)
+                        && ! sourcePatBounds.intersects (aboutBounds),
+                    "source mode buttons do not overlap About");
+            expect (! sourceAutoBounds.intersects (sourceMidiBounds) && ! sourceMidiBounds.intersects (sourcePatBounds)
+                        && ! sourceAutoBounds.intersects (sourcePatBounds),
+                    "source mode buttons do not overlap each other");
+            expect (! sourceLabelBounds.intersects (sourceAutoBounds), "source mode sits beside the MIDI/PATTERN pill");
+            expect (sourceLabelBounds.getRight() <= sourceAutoBounds.getX(), "AUTO sits immediately right of the status pill");
+            expect (sourceAutoBounds.getRight() <= sourceMidiBounds.getX()
+                        && sourceMidiBounds.getRight() <= sourcePatBounds.getX(),
+                    "AUTO, MIDI, and PAT stay in left-to-right order");
+            expect (sourcePatBounds.getRight() <= outsBounds.getX(), "source mode stays left of OUTS");
             expect (outsBounds.getRight() <= aboutBounds.getX(), "OUTS sits immediately left of About");
             expect (aboutBounds.getX() - outsBounds.getRight() <= 12, "OUTS is next to About");
             expect (outsBounds.getWidth() >= 56, "OUTS is wide enough that the label does not clip");
@@ -621,6 +662,181 @@ void testOutputLegendMappingAndHeaderButtons()
         }
     }
     editor.reset();
+}
+
+void advanceHostPpq (FakePlayHead& playHead, int samples, double sampleRate)
+{
+    playHead.ppq += ((double) samples / sampleRate) * (playHead.bpm / 60.0);
+}
+
+void testAutoPlaybackLatchedMidiAndSourceModes()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (44100.0, 256);
+    processor.setBpm (120.f);
+    expect (processor.getSourceMode() == SourceMode::Auto, "source mode defaults to AUTO");
+    auto* sourceParam = processor.getSourceModeParameter();
+    expect (sourceParam != nullptr, "Source Mode parameter is registered");
+    if (sourceParam != nullptr)
+    {
+        expect (sourceParam->paramID == "sourceMode", "Source Mode parameter ID is sourceMode");
+        expect (sourceParam->getName (64) == "Source Mode", "Source Mode parameter is named Source Mode");
+    }
+    expect (processor.getParameters().size() >= 2, "Master Mute and Source Mode are automatable");
+    expect (processor.getParameters().getFirst()->getName (64) == "Master Mute",
+            "Master Mute remains the first automatable parameter");
+
+    FakePlayHead playHead;
+    playHead.playing = true;
+    playHead.providePpq = true;
+    playHead.provideBpm = true;
+    playHead.bpm = 120.0;
+    playHead.ppq = 0.0;
+    processor.setPlayHead (&playHead);
+
+    juce::AudioBuffer<float> audio (2, 256);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    processor.processBlock (audio, midi);
+    expect (processor.getMidiInActive(), "AUTO latches MIDI IN when the first host-played note arrives");
+    expect (countNoteOns (midi) == 0, "AUTO suppresses internal pattern notes on the MIDI block");
+
+    const int silentBlocks = (int) std::ceil (2.0 * 44100.0 / 256.0);
+    expect (silentBlocks > 100, "AUTO silence window covers more than 100 blocks");
+    int leakedNotes = 0;
+    bool latchHeld = true;
+    for (int i = 0; i < silentBlocks; ++i)
+    {
+        advanceHostPpq (playHead, 256, 44100.0);
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        leakedNotes += countNoteOns (midi);
+        latchHeld = latchHeld && processor.getMidiInActive();
+        expect (finiteBuffer (audio), "AUTO latched MIDI playback stays finite");
+    }
+    expect (latchHeld, "AUTO keeps midiInActive solidly true across 1-2 seconds of silent beats");
+    expect (leakedNotes == 0, "AUTO leaks zero internal pattern hits between incoming MIDI notes");
+
+    playHead.ppq = 0.25;
+    audio.clear();
+    midi.clear();
+    processor.processBlock (audio, midi);
+    expect (! processor.getMidiInActive(), "backward playhead jump clears the AUTO MIDI latch");
+
+    midi.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 110), 0);
+    advanceHostPpq (playHead, 256, 44100.0);
+    processor.processBlock (audio, midi);
+    expect (processor.getMidiInActive(), "AUTO re-latches when MIDI returns after a seek");
+
+    playHead.playing = false;
+    audio.clear();
+    midi.clear();
+    processor.processBlock (audio, midi);
+    expect (! processor.getMidiInActive(), "stopping host transport resets the MIDI latch cleanly");
+    expect (! processor.getHostPlaying(), "stopped host transport is reported as stopped");
+
+    playHead.playing = true;
+    playHead.ppq = 0.0;
+    int resumedNotes = 0;
+    bool stayedPattern = true;
+    for (int i = 0; i < 48; ++i)
+    {
+        advanceHostPpq (playHead, 256, 44100.0);
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        resumedNotes += countNoteOns (midi);
+        stayedPattern = stayedPattern && ! processor.getMidiInActive();
+    }
+    expect (stayedPattern, "AUTO stays on PATTERN when playback resumes without MIDI");
+    expect (resumedNotes > 0, "internal pattern playback resumes after transport stop without MIDI");
+
+    processor.setSourceMode (SourceMode::Midi);
+    expect (processor.getSourceMode() == SourceMode::Midi, "MIDI source mode can be selected");
+    playHead.ppq = 0.0;
+    int midiModeNotes = 0;
+    for (int i = 0; i < silentBlocks; ++i)
+    {
+        advanceHostPpq (playHead, 256, 44100.0);
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        midiModeNotes += countNoteOns (midi);
+    }
+    expect (midiModeNotes == 0, "MIDI mode never triggers internal pattern hits when zero MIDI arrives");
+
+    processor.setMasterMute (true);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, midi);
+    expect (peakOf (audio) < 0.0001f, "Master Mute silences MIDI mode output");
+    processor.setMasterMute (false);
+
+    processor.setSourceMode (SourceMode::Pattern);
+    expect (processor.getSourceMode() == SourceMode::Pattern, "PAT source mode can be selected");
+    playHead.ppq = 0.0;
+    int patNotes = 0;
+    for (int i = 0; i < 48; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        patNotes += countNoteOns (midi);
+        expect (! processor.getMidiInActive(), "PAT mode does not treat a silent host pass as MIDI IN");
+        advanceHostPpq (playHead, 256, 44100.0);
+    }
+    expect (patNotes > 0, "PAT mode plays the internal pattern cleanly");
+
+    playHead.ppq = 0.0;
+    int patAuditionNotes = 0;
+    for (int i = 0; i < 16; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+        processor.processBlock (audio, midi);
+        patAuditionNotes += countNoteOns (midi);
+        advanceHostPpq (playHead, 256, 44100.0);
+    }
+    expect (patAuditionNotes > 0, "PAT mode still schedules the internal pattern during live MIDI audition");
+
+    processor.setMasterMute (true);
+    playHead.ppq = 0.0;
+    int mutedPatNotes = 0;
+    for (int i = 0; i < 8; ++i)
+    {
+        audio.clear();
+        midi.clear();
+        processor.processBlock (audio, midi);
+        mutedPatNotes += countNoteOns (midi);
+        advanceHostPpq (playHead, 256, 44100.0);
+    }
+    expect (mutedPatNotes == 0, "Master Mute suppresses PAT internal pattern notes");
+    audio.clear();
+    midi.clear();
+    processor.processBlock (audio, midi);
+    expect (peakOf (audio) < 0.0001f, "Master Mute silences PAT mode output");
+    processor.setMasterMute (false);
+
+    processor.setSourceMode (SourceMode::Midi);
+    juce::MemoryBlock state;
+    processor.getStateInformation (state);
+    DrumminatorProcessor restored;
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (restored.getSourceMode() == SourceMode::Midi, "MIDI source mode persists in plugin state");
+
+    processor.setSourceMode (SourceMode::Pattern);
+    processor.getStateInformation (state);
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (restored.getSourceMode() == SourceMode::Pattern, "PAT source mode persists in plugin state");
+
+    processor.setSourceMode (SourceMode::Auto);
+    processor.getStateInformation (state);
+    restored.setStateInformation (state.getData(), (int) state.getSize());
+    expect (restored.getSourceMode() == SourceMode::Auto, "AUTO source mode persists in plugin state");
+
+    processor.setPlayHead (nullptr);
 }
 
 } // namespace
@@ -831,6 +1047,7 @@ int main()
     testMixerAndFxSliderLayout();
     testFocusModes();
     testOutputLegendMappingAndHeaderButtons();
+    testAutoPlaybackLatchedMidiAndSourceModes();
 
     if (failures == 0)
         std::cout << "All Drumminator tests passed\n";

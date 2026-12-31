@@ -86,6 +86,7 @@ void DrumminatorEditor::buildControls()
 
     sourceLabel.setFont (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)));
     sourceLabel.setJustificationType (juce::Justification::centred);
+    sourceLabel.setComponentID ("sourceLabel");
     add (sourceLabel);
 
     status.setColour (juce::Label::textColourId, drumminator::theme::textDim());
@@ -112,7 +113,20 @@ void DrumminatorEditor::buildControls()
     muteButton.setComponentID ("muteButton");
     outsButton.setComponentID ("outsButton");
     aboutButton.setComponentID ("aboutButton");
+    autoModeButton.setComponentID ("sourceModeAuto");
+    midiModeButton.setComponentID ("sourceModeMidi");
+    patModeButton.setComponentID ("sourceModePat");
+    autoModeButton.setClickingTogglesState (true);
+    midiModeButton.setClickingTogglesState (true);
+    patModeButton.setClickingTogglesState (true);
+    autoModeButton.setRadioGroupId (0x534d);
+    midiModeButton.setRadioGroupId (0x534d);
+    patModeButton.setRadioGroupId (0x534d);
+    autoModeButton.onClick = [this] { processor.setSourceMode (SourceMode::Auto); };
+    midiModeButton.onClick = [this] { processor.setSourceMode (SourceMode::Midi); };
+    patModeButton.onClick = [this] { processor.setSourceMode (SourceMode::Pattern); };
     add (playButton); add (stopButton); add (muteButton); add (outsButton); add (aboutButton);
+    add (autoModeButton); add (midiModeButton); add (patModeButton);
 
     bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
     bpmSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 18);
@@ -205,7 +219,12 @@ void DrumminatorEditor::refresh()
     bpmReadout.setText (processor.isStandalone() ? "BPM"
                                                  : "DAW " + juce::String (juce::roundToInt (processor.getBpm())) + " BPM",
                         juce::dontSendNotification);
-    const bool midiIn = processor.getMidiInActive();
+    const auto sourceMode = processor.getSourceMode();
+    autoModeButton.setToggleState (sourceMode == SourceMode::Auto, juce::dontSendNotification);
+    midiModeButton.setToggleState (sourceMode == SourceMode::Midi, juce::dontSendNotification);
+    patModeButton.setToggleState (sourceMode == SourceMode::Pattern, juce::dontSendNotification);
+    const bool midiIn = sourceMode == SourceMode::Midi
+                        || (sourceMode == SourceMode::Auto && processor.getMidiInActive());
     sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
     sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
                                                              : drumminator::theme::textDim());
@@ -253,6 +272,10 @@ void DrumminatorEditor::resized()
     bpmReadout.setBounds (header.removeFromLeft (108).reduced (0, 8));
     bpmSlider.setBounds (header.removeFromLeft (150).reduced (2, 10));
     sourceLabel.setBounds (header.removeFromLeft (78).reduced (2, 8));
+    header.removeFromLeft (4);
+    autoModeButton.setBounds (header.removeFromLeft (52).reduced (1, 8));
+    midiModeButton.setBounds (header.removeFromLeft (50).reduced (1, 8));
+    patModeButton.setBounds (header.removeFromLeft (46).reduced (1, 8));
     aboutButton.setBounds (header.removeFromRight (72).reduced (2, 6));
     outsButton.setBounds (header.removeFromRight (68).reduced (2, 6));
     if (outputLegend != nullptr && outputLegend->isVisible())
@@ -362,7 +385,12 @@ void DrumminatorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void DrumminatorEditor::timerCallback()
 {
-    const bool midiIn = processor.getMidiInActive();
+    const auto sourceMode = processor.getSourceMode();
+    autoModeButton.setToggleState (sourceMode == SourceMode::Auto, juce::dontSendNotification);
+    midiModeButton.setToggleState (sourceMode == SourceMode::Midi, juce::dontSendNotification);
+    patModeButton.setToggleState (sourceMode == SourceMode::Pattern, juce::dontSendNotification);
+    const bool midiIn = sourceMode == SourceMode::Midi
+                        || (sourceMode == SourceMode::Auto && processor.getMidiInActive());
     sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
     sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
                                                              : drumminator::theme::textDim());

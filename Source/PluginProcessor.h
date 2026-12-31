@@ -20,6 +20,13 @@ enum class UiFocusMode : int
     FxRackMax
 };
 
+enum class SourceMode : int
+{
+    Auto = 0,
+    Midi = 1,
+    Pattern = 2
+};
+
 class DrumminatorProcessor : public juce::AudioProcessor,
                              public juce::ChangeBroadcaster
 {
@@ -105,6 +112,8 @@ public:
     bool getMidiInActive() const { return midiInActive.load(); }
     bool getMasterMute() const { return masterMuteParam != nullptr && masterMuteParam->get(); }
     juce::AudioParameterBool* getMasterMuteParameter() const { return masterMuteParam; }
+    SourceMode getSourceMode() const;
+    juce::AudioParameterChoice* getSourceModeParameter() const { return sourceModeParam; }
     UiFocusMode getUiFocusMode() const { return uiFocusMode; }
     float getBpm() const { return bpm.load(); }
     double getPlayheadStep() const { return playhead.load(); }
@@ -135,6 +144,7 @@ public:
     void stop();
     void setBpm (float value);
     void setMasterMute (bool muted);
+    void setSourceMode (SourceMode mode);
     void setUiFocusMode (UiFocusMode mode);
     void toggleUiFocus (UiFocusMode zone);
     bool isStandalone() const;
@@ -193,6 +203,7 @@ private:
     juce::AudioBuffer<float> mixBuffer;
     std::array<juce::AudioBuffer<float>, drumminator::kPieceCount> pieceBuffers;
     juce::AudioParameterBool* masterMuteParam = nullptr;
+    juce::AudioParameterChoice* sourceModeParam = nullptr;
     UiFocusMode uiFocusMode = UiFocusMode::Balanced;
     float muteGain = 1.f;
     double sampleRate = 44100.0;
@@ -203,7 +214,11 @@ private:
     std::atomic<bool> pendingRewind { false };
     std::atomic<float> bpm { 148.f };
     std::atomic<double> playhead { 0.0 };
-    int midiHoldBlocks = 0;
+    bool midiPlaybackLatch = false;
+    bool lastHostPlaying = false;
+    bool lastHadPpq = false;
+    double lastHostPpq = 0.0;
+    int midiHoldSamples = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DrumminatorProcessor)
 };

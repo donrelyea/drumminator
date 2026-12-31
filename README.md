@@ -29,15 +29,22 @@ Drum samples provided by DrumGizmo.org
   for sidechain compressors. Aux jacks default off so Standalone stays stereo,
   and enabling an aux never removes that drum from Main Out.
 - Incoming DAW MIDI takes priority over the internal pattern so dragged clips
-  play back through Drumminator without double-triggering.
+  play back through Drumminator without double-triggering. A playback-latched
+  detector keeps **MIDI IN** solid for the whole DAW pass, including gaps
+  between hits and percussion breaks.
+- Header **AUTO / MIDI / PAT** source mode (default **AUTO**, saved with the
+  plugin and DAW-automatable): **AUTO** follows incoming MIDI and falls back
+  to the internal pattern, **MIDI** listens only to DAW MIDI, and **PAT**
+  always runs the internal pattern. Master Mute still silences every mode.
 
 ## Reason workflow
 
 1. Load Drumminator on an instrument track.
 2. Choose genre, section, kit, bars, and turnaround.
 3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
-4. Hit Play. If the clip sends MIDI back into Drumminator, the header shows
-   **MIDI IN** and the internal pattern is suppressed.
+4. Hit Play. Leave Source on **AUTO**, or pick **MIDI** / **PAT**. If the clip
+   sends MIDI back into Drumminator, the header shows **MIDI IN** and the
+   internal pattern stays suppressed for the rest of that playback pass.
 5. Open **OUTS** for the back-panel map of Out 1–2 (Main Mix) and each aux
    stereo pair. Aux jacks run in parallel with Main Mix for sidechain or
    separate mixer channels.
