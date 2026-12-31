@@ -839,6 +839,109 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
     processor.setPlayHead (nullptr);
 }
 
+float hostNotePeak (DrumminatorProcessor& processor, int channel, int note)
+{
+    juce::AudioBuffer<float> audio (2, 2048);
+    for (int i = 0; i < 64; ++i)
+    {
+        juce::MidiBuffer empty;
+        audio.clear();
+        processor.processBlock (audio, empty);
+        if (peakOf (audio) < 0.0005f)
+            break;
+    }
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) 120), 0);
+    audio.clear();
+    processor.processBlock (audio, midi);
+    return peakOf (audio);
+}
+
+void testHostMidiNotesSoundPads()
+{
+    DrumminatorProcessor processor;
+    processor.prepareToPlay (48000.0, 512);
+    processor.setSourceMode (SourceMode::Midi);
+
+    const int sounding[] = { 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 60, 61 };
+    for (int note : sounding)
+    {
+        const float peak = hostNotePeak (processor, 1, note);
+        expect (peak > 0.01f, std::string ("host note ") + std::to_string (note) + " "
+                              + drumminator::reasonNoteName (note) + " sounds a pad");
+        expect (drumminator::pieceIndexForMidi (note) >= 0, "sounding host note maps to a pad");
+    }
+
+    expect (hostNotePeak (processor, 1, 36) > 0.01f, "GM kick 36 / Reason C1 sounds");
+    expect (hostNotePeak (processor, 10, 36) > 0.01f, "kick 36 sounds on channel 10");
+    expect (hostNotePeak (processor, 1, 38) > 0.01f, "GM snare 38 / Reason D1 sounds");
+    expect (hostNotePeak (processor, 1, 43) > 0.01f, "floor tom 43 / Reason G1 sounds");
+    expect (hostNotePeak (processor, 1, 51) > 0.01f, "ride 51 / Reason D#2 sounds");
+
+    for (int note : { 0, 24, 35, 54, 56, 58, 59, 62, 72 })
+        expect (hostNotePeak (processor, 1, note) < 0.001f,
+                std::string ("unmapped host note ") + std::to_string (note) + " stays silent");
+
+    for (auto mode : { SourceMode::Auto, SourceMode::Midi, SourceMode::Pattern })
+    {
+        processor.setSourceMode (mode);
+        expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds in every source mode");
+        expect (hostNotePeak (processor, 1, 51) > 0.01f, "ride sounds in every source mode");
+    }
+
+    FakePlayHead head;
+    head.playing = true;
+    head.providePpq = true;
+    head.provideBpm = true;
+    processor.setPlayHead (&head);
+    processor.setSourceMode (SourceMode::Auto);
+    expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds while the host is playing");
+    expect (hostNotePeak (processor, 1, 38) > 0.01f, "snare sounds while the host is playing");
+    processor.setPlayHead (nullptr);
+
+    for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
+    {
+        processor.setKitConfig (static_cast<drumminator::KitConfig> (kit));
+        processor.setSourceMode (SourceMode::Midi);
+        expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds for every kit config");
+        expect (hostNotePeak (processor, 1, 38) > 0.01f, "snare sounds for every kit config");
+        expect (hostNotePeak (processor, 1, 43) > 0.01f, "floor tom sounds for every kit config");
+    }
+
+    drumminator::GenerateRequest req;
+    req.genre = drumminator::Genre::ClassicRock;
+    req.section = drumminator::Section::Chorus;
+    req.kit = drumminator::KitConfig::FourTom;
+    req.preset = 0;
+    req.bars = 4;
+    const auto pattern = drumminator::generatePattern (req);
+    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern);
+    juce::MidiFile midi;
+    auto stream = juce::MemoryInputStream (bytes.data(), bytes.size(), false);
+    expect (midi.readFrom (stream), "classic rock export parses for host playback");
+    processor.setKitConfig (drumminator::KitConfig::FourTom);
+    processor.setSourceMode (SourceMode::Midi);
+    bool sawKick = false;
+    bool sawSnare = false;
+    if (midi.getNumTracks() == 1)
+    {
+        const auto* track = midi.getTrack (0);
+        for (int e = 0; e < track->getNumEvents(); ++e)
+        {
+            const auto& msg = track->getEventPointer (e)->message;
+            if (! msg.isNoteOn())
+                continue;
+            const int note = msg.getNoteNumber();
+            sawKick = sawKick || note == 36;
+            sawSnare = sawSnare || note == 38;
+            expect (hostNotePeak (processor, msg.getChannel(), note) > 0.01f,
+                    std::string ("exported classic rock note ") + std::to_string (note) + " plays back");
+        }
+    }
+    expect (sawKick, "classic rock export contains kick on GM 36");
+    expect (sawSnare, "classic rock export contains snare on GM 38");
+}
+
 } // namespace
 
 int main()
@@ -1219,6 +1322,7 @@ int main()
     processor.setKitConfig (drumminator::KitConfig::Maximalist);
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
 
+    testHostMidiNotesSoundPads();
     testStandalonePatternPlayback();
     testHostStoppedInternalPlayAndMidiPriority();
     testMasterMuteParameterAndSilence();
