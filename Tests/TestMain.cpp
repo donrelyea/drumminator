@@ -1126,6 +1126,96 @@ int main()
     auto midiBytes = drumminator::writePatternMidi (processor.getPattern(), 148.f, drumminator::ExportPart::Pattern);
     expect (midiBytes.size() > 20 && midiBytes[0] == 'M' && midiBytes[1] == 'T', "MIDI export writes SMF");
 
+    for (int i = 0; i < drumminator::kPieceCount; ++i)
+    {
+        const auto piece = static_cast<drumminator::Piece> (i);
+        const int note = drumminator::midiNoteForPiece (piece);
+        expect (drumminator::pieceIndexForMidi (note) == i,
+                std::string (drumminator::pieceInfo (piece).name) + " MIDI note round-trips");
+    }
+    expect (std::string (drumminator::reasonNoteName (36)) == "C1", "Reason kick name is C1");
+    expect (std::string (drumminator::reasonNoteName (38)) == "D1", "Reason snare name is D1");
+    expect (std::string (drumminator::reasonNoteName (60)) == "C3", "Reason middle C is C3");
+
+    int exportedPatterns = 0;
+    for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
+    {
+        for (int g = 0; g < (int) drumminator::Genre::Count; ++g)
+        {
+            for (int s = 0; s < (int) drumminator::Section::Count; ++s)
+            {
+                for (int preset = 0; preset < drumminator::kPresetsPerSection; ++preset)
+                {
+                    drumminator::GenerateRequest req;
+                    req.genre = static_cast<drumminator::Genre> (g);
+                    req.section = static_cast<drumminator::Section> (s);
+                    req.kit = static_cast<drumminator::KitConfig> (kit);
+                    req.preset = preset;
+                    req.bars = req.genre == drumminator::Genre::Solo ? 8 : 4;
+                    req.turnaround = drumminator::Turnaround::Off;
+                    const auto pattern = drumminator::generatePattern (req);
+                    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern);
+                    juce::MidiFile midi;
+                    auto stream = juce::MemoryInputStream (bytes.data(), bytes.size(), false);
+                    expect (midi.readFrom (stream), "exported MIDI parses");
+                    expect (midi.getNumTracks() == 1, "export is one track");
+                    expect (midi.getTimeFormat() == 480, "export PPQ is 480");
+
+                    const int ticksPerStep = juce::jmax (1, (pattern.numerator * 480 * 4 / juce::jmax (1, pattern.denominator))
+                                                               / juce::jmax (1, pattern.stepsPerBar));
+                    std::vector<std::pair<int, int>> exported;
+                    if (midi.getNumTracks() == 1)
+                    {
+                        const auto* track = midi.getTrack (0);
+                        for (int e = 0; e < track->getNumEvents(); ++e)
+                        {
+                            const auto& msg = track->getEventPointer (e)->message;
+                            if (! msg.isNoteOn())
+                                continue;
+                            expect (msg.getChannel() == 1, "exported notes use Reason channel 1");
+                            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber());
+                            expect (piece >= 0, "exported note maps to a Drumminator pad");
+                            const int step = (int) std::llround (msg.getTimeStamp() / (double) ticksPerStep);
+                            exported.push_back ({ piece, step });
+                            bool matched = false;
+                            for (const auto& lane : pattern.lanes)
+                            {
+                                if ((int) lane.piece != piece)
+                                    continue;
+                                for (const auto& hit : lane.hits)
+                                    if (hit.step == step && hit.velocity == msg.getVelocity())
+                                        matched = true;
+                            }
+                            expect (matched, "exported note round-trips to the same pad and step");
+                            expect (msg.getVelocity() >= 1 && msg.getVelocity() <= 127, "export velocity in range");
+                        }
+                    }
+
+                    int expectedHits = 0;
+                    for (const auto& lane : pattern.lanes)
+                    {
+                        const int note = drumminator::midiNoteForPiece (lane.piece);
+                        expect (drumminator::pieceIndexForMidi (note) == (int) lane.piece, "lane pad has a stable MIDI note");
+                        for (const auto& hit : lane.hits)
+                        {
+                            ++expectedHits;
+                            bool found = false;
+                            for (const auto& item : exported)
+                                if (item.first == (int) lane.piece && item.second == hit.step)
+                                    found = true;
+                            expect (found, "every pattern hit is exported on its pad note");
+                        }
+                    }
+                    expect ((int) exported.size() == expectedHits, "export note count matches pattern hits");
+                    ++exportedPatterns;
+                }
+            }
+        }
+    }
+    expect (exportedPatterns == (int) drumminator::KitConfig::Count * (int) drumminator::Genre::Count
+                                  * (int) drumminator::Section::Count * drumminator::kPresetsPerSection,
+            "every kit and factory preset was export-checked");
+
     processor.setKitConfig (drumminator::KitConfig::Maximalist);
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
 

@@ -47,6 +47,9 @@ Drum samples provided by DrumGizmo.org
 2. Choose genre, section, preset, kit, bars, and turnaround. Space presets leave
    more room for guitars, bass, and vocals; Full presets are denser.
 3. Drag **Drag Pattern**, **Drag Loop**, or **Drag Fill** onto Reason's note lane.
+   The MIDI file is one Type 1 track on channel 1. Each pad uses the same note
+   number Drumminator listens for, with Reason's octave names (middle C = C3):
+   kick C1 / 36, snare D1 / 38, closed hat F#1 / 42.
 4. Hit Play. Leave Source on **AUTO**, or pick **MIDI** / **PAT**. If the clip
    sends MIDI back into Drumminator, the header shows **MIDI IN** and the
    internal pattern stays suppressed for the rest of that playback pass.

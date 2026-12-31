@@ -173,7 +173,7 @@ void DrumminatorProcessor::triggerPatternRange (double startStep, double endStep
             sampler.trigger (piece, hit.velocity, lane.piece == drumminator::Piece::HiHat && hit.velocity > 100);
             const int sampleOffset = juce::jlimit (0, juce::jmax (0, numSamples - 1),
                                                    (int) std::llround ((hs - a) * samplesPerStep));
-            midiOut.addEvent (juce::MidiMessage::noteOn (10, drumminator::pieceInfo (lane.piece).midiNote,
+            midiOut.addEvent (juce::MidiMessage::noteOn (10, drumminator::midiNoteForPiece (lane.piece),
                                                          (juce::uint8) hit.velocity),
                               sampleOffset);
         }
@@ -710,7 +710,12 @@ juce::File DrumminatorProcessor::writeTempMidiFile (drumminator::ExportPart part
 {
     auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
                     .getChildFile ("Drumminator-" + juce::String ((int) part) + ".mid");
-    drumminator::writePatternMidiFile (pattern, bpm.load(), part, file);
+    float exportBpm = bpm.load();
+    if (auto* head = getPlayHead())
+        if (auto pos = head->getPosition())
+            if (auto hostBpm = pos->getBpm())
+                exportBpm = (float) *hostBpm;
+    drumminator::writePatternMidiFile (pattern, exportBpm, part, file);
     return file;
 }
 

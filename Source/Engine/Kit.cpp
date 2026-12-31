@@ -1,6 +1,7 @@
 #include "Engine/Kit.h"
 
 #include <cmath>
+#include <cstdio>
 
 namespace drumminator {
 
@@ -106,6 +107,11 @@ std::vector<Piece> visiblePieces (KitConfig config)
     return out;
 }
 
+int midiNoteForPiece (Piece piece)
+{
+    return pieceInfo (piece).midiNote;
+}
+
 int pieceIndexForMidi (int midiNote)
 {
     if (midiNote == 40)
@@ -116,6 +122,17 @@ int pieceIndexForMidi (int midiNote)
         if (kPieces[i].midiNote == midiNote)
             return i;
     return -1;
+}
+
+const char* reasonNoteName (int midiNote)
+{
+    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    static thread_local char text[8];
+    midiNote = juce::jlimit (0, 127, midiNote);
+    // Reason labels middle C (MIDI 60) as C3.
+    const int octave = midiNote / 12 - 2;
+    std::snprintf (text, sizeof (text), "%s%d", names[midiNote % 12], octave);
+    return text;
 }
 
 float defaultPanFor (KitConfig config, Piece piece)
