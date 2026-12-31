@@ -1,4 +1,5 @@
 #include "Engine/Pattern.h"
+#include "Engine/FactoryGrooves.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,8 +18,12 @@ const char* genreName (Genre genre)
         case Genre::AltRock:    return "Modern Alt Rock";
         case Genre::HeavyRock:  return "Heavy Rock";
         case Genre::ProgMetal:  return "Progressive Metal";
-        case Genre::ProgRock:   return "Progressive Rock";
-        case Genre::Count:      break;
+        case Genre::ProgRock:      return "Progressive Rock";
+        case Genre::ClassicRock:   return "Classic Rock";
+        case Genre::HardRock:      return "Hard Rock";
+        case Genre::StandardMetal: return "Standard Metal";
+        case Genre::Solo:          return "Solo";
+        case Genre::Count:         break;
     }
     return "Metalcore";
 }
@@ -82,6 +87,8 @@ const char* fillStyleName (FillStyle style)
 const char* presetName (Genre genre, Section section, int preset)
 {
     preset = juce::jlimit (0, kPresetsPerSection - 1, preset);
+    if (! isLegacyFactoryPreset (genre, preset))
+        return factoryPresetName (genre, section, preset);
     static const char* metalcore[6][3] = {
         { "Driving 8ths", "Syncopated Pocket", "Double-Kick Push" },
         { "Anthem Hats", "China Chorus", "Ride Lift" },
@@ -600,16 +607,39 @@ Pattern generatePattern (const GenerateRequest& request)
     p.fillBeats = request.fillBeats;
     meterFor (p.genre, p.numerator, p.denominator, p.stepsPerBar);
 
-    writeGroove (p);
+    const bool legacy = isLegacyFactoryPreset (p.genre, p.preset);
+    if (legacy)
+        writeGroove (p);
+    else
+        writeFactoryGroove (p);
+
+    p.density = presetDensity (p.genre, p.section, p.preset);
+    p.suggestedBpm = presetTempo (p.genre, p.section, p.preset);
 
     const bool transitionWindow = (p.bars == 2 || p.bars == 4)
         && (p.section == Section::Transition || p.section == Section::Build);
-    if (transitionWindow)
+    const bool solo = p.genre == Genre::Solo;
+    const bool space = p.density == GrooveDensity::Space;
+    if (solo)
+    {
+        // Solos already contain their own arrangement and finale.
+    }
+    else if (legacy)
+    {
+        if (transitionWindow)
+            applyBuildToFill (p);
+        else
+            applyTurnaround (p);
+    }
+    else if (transitionWindow)
         applyBuildToFill (p);
-    else
+    else if (! space)
         applyTurnaround (p);
 
-    remapPatternSnap (p, stepsPerBarForSnap (request.snap, p.numerator, p.denominator));
+    const int nativeSteps = p.stepsPerBar;
+    const int snapped = stepsPerBarForSnap (request.snap, p.numerator, p.denominator);
+    if (! (nativeSteps == 24 && request.snap == GridSnap::Sixteenth))
+        remapPatternSnap (p, snapped);
     return p;
 }
 

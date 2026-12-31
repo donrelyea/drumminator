@@ -875,7 +875,96 @@ int main()
             }
         }
     }
-    expect (generated == 162, "162 genre/section/preset patterns");
+    expect (generated == (int) drumminator::Genre::Count * (int) drumminator::Section::Count * drumminator::kPresetsPerSection,
+            "every genre/section/preset pattern is generated");
+    expect (drumminator::kPresetsPerSection == 8, "eight presets per section");
+    expect ((int) drumminator::Genre::Count == 13, "thirteen factory categories");
+
+    {
+        drumminator::GenerateRequest legacy;
+        legacy.genre = drumminator::Genre::Metalcore;
+        legacy.section = drumminator::Section::Verse;
+        legacy.preset = 0;
+        legacy.bars = 4;
+        legacy.turnaround = drumminator::Turnaround::Off;
+        auto original = drumminator::generatePattern (legacy);
+        expect (drumminator::patternHasPiece (original, drumminator::Piece::HiHat), "legacy metalcore verse keeps hats");
+        expect (drumminator::countHits (original) > 40, "legacy metalcore verse stays the original busy pattern");
+
+        legacy.preset = 3;
+        auto space = drumminator::generatePattern (legacy);
+        expect (space.density == drumminator::GrooveDensity::Space, "legacy companion is tagged Space");
+        expect (drumminator::countHits (space) < drumminator::countHits (original), "space companion is sparser than the original");
+        expect (std::string (drumminator::presetName (legacy.genre, legacy.section, 0)) == "Driving 8ths",
+                "legacy preset names stay put");
+    }
+
+    {
+        drumminator::GenerateRequest rock;
+        rock.genre = drumminator::Genre::ClassicRock;
+        rock.section = drumminator::Section::Verse;
+        rock.preset = 1;
+        rock.bars = 4;
+        rock.turnaround = drumminator::Turnaround::Off;
+        auto spaceRock = drumminator::generatePattern (rock);
+        rock.preset = 0;
+        auto fullRock = drumminator::generatePattern (rock);
+        expect (spaceRock.density == drumminator::GrooveDensity::Space, "classic rock space tag");
+        expect (fullRock.density == drumminator::GrooveDensity::Full, "classic rock full tag");
+        expect (drumminator::countHits (spaceRock) < drumminator::countHits (fullRock), "space rock leaves more room");
+        expect (fullRock.suggestedBpm == 118, "classic rock suggested tempo");
+    }
+
+    {
+        drumminator::GenerateRequest metal;
+        metal.genre = drumminator::Genre::StandardMetal;
+        metal.section = drumminator::Section::Verse;
+        metal.bars = 4;
+        metal.turnaround = drumminator::Turnaround::Off;
+        metal.preset = 0;
+        auto sixteenths = drumminator::generatePattern (metal);
+        metal.preset = 2;
+        auto gallop = drumminator::generatePattern (metal);
+        metal.preset = 1;
+        auto spaceMetal = drumminator::generatePattern (metal);
+        expect (drumminator::countHits (sixteenths) > drumminator::countHits (spaceMetal), "double 16ths fuller than space metal");
+        expect (drumminator::patternHasPiece (gallop, drumminator::Piece::Kick), "gallop has kick");
+        expect (sixteenths.suggestedBpm == 172, "double 16ths tempo");
+        expect (gallop.suggestedBpm == 156, "gallop tempo");
+    }
+
+    {
+        drumminator::GenerateRequest solo;
+        solo.genre = drumminator::Genre::Solo;
+        solo.section = drumminator::Section::Verse;
+        solo.preset = 4;
+        solo.bars = 8;
+        solo.turnaround = drumminator::Turnaround::Auto;
+        auto pattern = drumminator::generatePattern (solo);
+        expect (pattern.bars == 8, "solo can use 8 bars");
+        expect (drumminator::patternHasPiece (pattern, drumminator::Piece::Tom1)
+                    || drumminator::patternHasPiece (pattern, drumminator::Piece::Floor1),
+                "solo uses toms");
+        expect (drumminator::patternHasPiece (pattern, drumminator::Piece::CrashL)
+                    || drumminator::patternHasPiece (pattern, drumminator::Piece::CrashR),
+                "solo uses crashes");
+        expect (! pattern.builtFill, "solo is not overwritten by turnaround fills");
+        expect (std::string (drumminator::genreName (drumminator::Genre::Solo)) == "Solo", "solo category name");
+    }
+
+    {
+        DrumminatorProcessor processor;
+        processor.setGenre (drumminator::Genre::HeavyRock);
+        processor.setPreset (2);
+        processor.setBars (4);
+        juce::MemoryBlock state;
+        processor.getStateInformation (state);
+        DrumminatorProcessor restored;
+        restored.setStateInformation (state.getData(), (int) state.getSize());
+        expect (restored.getGenre() == drumminator::Genre::HeavyRock, "legacy genre restores");
+        expect (restored.getPreset() == 2, "legacy preset index restores");
+        expect (drumminator::countHits (restored.getPattern()) > 8, "legacy session still generates hits");
+    }
 
     for (int style = 0; style < (int) drumminator::FillStyle::Count; ++style)
     {

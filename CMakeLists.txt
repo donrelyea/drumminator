@@ -57,6 +57,7 @@ juce_add_plugin(Drumminator
 set(DRUMMINATOR_ENGINE
     Source/Engine/Kit.cpp
     Source/Engine/Pattern.cpp
+    Source/Engine/FactoryGrooves.cpp
     Source/Engine/MidiExport.cpp
     Source/Engine/Sampler.cpp
     Source/Engine/FxChain.cpp)

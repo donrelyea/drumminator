@@ -135,6 +135,9 @@ void DrumminatorEditor::buildControls()
     bpmSlider.onValueChange = [this] { processor.setBpm ((float) bpmSlider.getValue()); };
     add (bpmSlider);
 
+    genreBox.setComponentID ("genreBox");
+    sectionBox.setComponentID ("sectionBox");
+    presetBox.setComponentID ("presetBox");
     for (int i = 0; i < static_cast<int> (drumminator::Genre::Count); ++i)
         genreBox.addItem (drumminator::genreName (static_cast<drumminator::Genre> (i)), i + 1);
     for (int i = 0; i < static_cast<int> (drumminator::Section::Count); ++i)
@@ -282,10 +285,10 @@ void DrumminatorEditor::resized()
         outputLegend->setBounds (getLocalBounds());
 
     auto tools = r.removeFromTop (46).reduced (10, 8);
-    genreBox.setBounds (tools.removeFromLeft (128).reduced (2, 0));
+    genreBox.setBounds (tools.removeFromLeft (148).reduced (2, 0));
     sectionBox.setBounds (tools.removeFromLeft (112).reduced (2, 0));
-    presetBox.setBounds (tools.removeFromLeft (138).reduced (2, 0));
-    kitBox.setBounds (tools.removeFromLeft (168).reduced (2, 0));
+    presetBox.setBounds (tools.removeFromLeft (176).reduced (2, 0));
+    kitBox.setBounds (tools.removeFromLeft (156).reduced (2, 0));
     barsBox.setBounds (tools.removeFromLeft (70).reduced (2, 0));
     turnaroundBox.setBounds (tools.removeFromLeft (104).reduced (2, 0));
     fillBox.setBounds (tools.removeFromLeft (92).reduced (2, 0));
