@@ -51,7 +51,7 @@ void writeMeta (std::vector<uint8_t>& track, int& last, int tick, uint8_t type,
 
 } // namespace
 
-std::vector<uint8_t> writePatternMidi (const Pattern& pattern, float bpm, ExportPart part)
+std::vector<uint8_t> writePatternMidi (const Pattern& pattern, float bpm, ExportPart part, int noteOffset)
 {
     const int tpq = 480;
     const int steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
@@ -71,7 +71,7 @@ std::vector<uint8_t> writePatternMidi (const Pattern& pattern, float bpm, Export
     std::vector<Event> events;
     for (const auto& lane : pattern.lanes)
     {
-        const int note = midiNoteForPiece (lane.piece);
+        const int note = midiNoteForPiece (lane.piece, noteOffset);
         if (note < 0 || note > 127)
             continue;
         for (const auto& hit : lane.hits)
@@ -139,9 +139,9 @@ std::vector<uint8_t> writePatternMidi (const Pattern& pattern, float bpm, Export
     return file;
 }
 
-bool writePatternMidiFile (const Pattern& pattern, float bpm, ExportPart part, const juce::File& file)
+bool writePatternMidiFile (const Pattern& pattern, float bpm, ExportPart part, const juce::File& file, int noteOffset)
 {
-    const auto bytes = writePatternMidi (pattern, bpm, part);
+    const auto bytes = writePatternMidi (pattern, bpm, part, noteOffset);
     file.getParentDirectory().createDirectory();
     return file.replaceWithData (bytes.data(), bytes.size());
 }

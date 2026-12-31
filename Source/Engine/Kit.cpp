@@ -107,13 +107,19 @@ std::vector<Piece> visiblePieces (KitConfig config)
     return out;
 }
 
-int midiNoteForPiece (Piece piece)
+int midiNoteForPiece (Piece piece, int noteOffset)
 {
-    return pieceInfo (piece).midiNote;
+    const int note = pieceInfo (piece).midiNote + noteOffset;
+    if (note < 0 || note > 127)
+        return -1;
+    return note;
 }
 
-int pieceIndexForMidi (int midiNote)
+int pieceIndexForMidi (int midiNote, int noteOffset)
 {
+    midiNote -= noteOffset;
+    if (midiNote < 0 || midiNote > 127)
+        return -1;
     if (midiNote == 40)
         return static_cast<int> (Piece::Snare);
     if (midiNote == 46)
@@ -133,6 +139,14 @@ const char* reasonNoteName (int midiNote)
     const int octave = midiNote / 12 - 2;
     std::snprintf (text, sizeof (text), "%s%d", names[midiNote % 12], octave);
     return text;
+}
+
+juce::String padNoteLabel (Piece piece, int noteOffset)
+{
+    const int note = midiNoteForPiece (piece, noteOffset);
+    if (note < 0)
+        return {};
+    return reasonNoteName (note);
 }
 
 float defaultPanFor (KitConfig config, Piece piece)

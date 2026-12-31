@@ -200,7 +200,7 @@ void testHostStoppedInternalPlayAndMidiPriority()
     playHead.playing = false;
     processor.play();
     juce::MidiBuffer incoming;
-    incoming.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    incoming.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     processor.processBlock (audio, incoming);
     expect (processor.getMidiInActive(), "incoming MIDI takes priority over internal play");
     expect (countNoteOns (incoming) == 0, "incoming MIDI suppresses internal pattern notes");
@@ -260,7 +260,7 @@ void testMasterMuteParameterAndSilence()
 
     juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
     juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     processor.processBlock (audio, midi);
     expect (peakOfChannels (audio, 0, 2) > 0.01f, "unmuted kick reaches Main Out");
     expect (peakOfChannels (audio, 2, 2) > 0.01f, "unmuted kick reaches Kick aux");
@@ -269,7 +269,7 @@ void testMasterMuteParameterAndSilence()
     expect (processor.getMasterMute(), "setMasterMute enables the parameter");
     processUntilSilent (processor, audio, 4);
     midi.clear();
-    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     audio.clear();
     processor.processBlock (audio, midi);
     expect (peakOf (audio) < 0.0001f, "Master Mute silences Main Out and aux outputs");
@@ -330,7 +330,7 @@ void testAuxBusRoutingAndLayouts()
 
     juce::AudioBuffer<float> audio (processor.getTotalNumOutputChannels(), 512);
     juce::MidiBuffer kick;
-    kick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    kick.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     processor.processBlock (audio, kick);
     const float mainPeak = peakOfChannels (audio, 0, 2);
     const float kickAuxPeak = peakOfChannels (audio, 2, 2);
@@ -341,7 +341,7 @@ void testAuxBusRoutingAndLayouts()
 
     processor.setChannelMute ((int) drumminator::Piece::Kick, true);
     juce::MidiBuffer mutedKick;
-    mutedKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    mutedKick.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     audio.clear();
     processor.processBlock (audio, mutedKick);
     expect (peakOfChannels (audio, 2, 2) < 0.0001f, "channel Mute silences the matching aux bus");
@@ -352,7 +352,7 @@ void testAuxBusRoutingAndLayouts()
     expect (processor.getTotalNumOutputChannels() == 3, "mono Kick aux adds one channel");
     juce::AudioBuffer<float> monoAudio (3, 512);
     juce::MidiBuffer monoKick;
-    monoKick.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    monoKick.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     processor.processBlock (monoAudio, monoKick);
     expect (peakOfChannels (monoAudio, 0, 2) > 0.01f, "mono aux keeps the full Main Out mix");
     expect (peakOfChannels (monoAudio, 2, 1) > 0.01f, "mono Kick aux carries kick audio");
@@ -696,7 +696,7 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
 
     juce::AudioBuffer<float> audio (2, 256);
     juce::MidiBuffer midi;
-    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     processor.processBlock (audio, midi);
     expect (processor.getMidiInActive(), "AUTO latches MIDI IN when the first host-played note arrives");
     expect (countNoteOns (midi) == 0, "AUTO suppresses internal pattern notes on the MIDI block");
@@ -724,7 +724,7 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
     processor.processBlock (audio, midi);
     expect (! processor.getMidiInActive(), "backward playhead jump clears the AUTO MIDI latch");
 
-    midi.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 110), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 50, (juce::uint8) 110), 0);
     advanceHostPpq (playHead, 256, 44100.0);
     processor.processBlock (audio, midi);
     expect (processor.getMidiInActive(), "AUTO re-latches when MIDI returns after a seek");
@@ -767,7 +767,7 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
     expect (midiModeNotes == 0, "MIDI mode never triggers internal pattern hits when zero MIDI arrives");
 
     processor.setMasterMute (true);
-    midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    midi.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     audio.clear();
     processor.processBlock (audio, midi);
     expect (peakOf (audio) < 0.0001f, "Master Mute silences MIDI mode output");
@@ -794,7 +794,7 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
     {
         audio.clear();
         midi.clear();
-        midi.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+        midi.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
         processor.processBlock (audio, midi);
         patAuditionNotes += countNoteOns (midi);
         advanceHostPpq (playHead, 256, 44100.0);
@@ -835,6 +835,7 @@ void testAutoPlaybackLatchedMidiAndSourceModes()
     processor.getStateInformation (state);
     restored.setStateInformation (state.getData(), (int) state.getSize());
     expect (restored.getSourceMode() == SourceMode::Auto, "AUTO source mode persists in plugin state");
+    expect (restored.getNoteOffset() == drumminator::kReasonNoteOffset, "Reason MIDI octave persists in plugin state");
 
     processor.setPlayHead (nullptr);
 }
@@ -862,31 +863,37 @@ void testHostMidiNotesSoundPads()
     DrumminatorProcessor processor;
     processor.prepareToPlay (48000.0, 512);
     processor.setSourceMode (SourceMode::Midi);
+    const int offset = processor.getNoteOffset();
+    expect (offset == drumminator::kReasonNoteOffset, "default MIDI octave puts the kit on Reason C2");
+    expect (drumminator::midiNoteForPiece (drumminator::Piece::Kick, offset) == 48, "Reason default kick is MIDI 48");
+    expect (std::string (drumminator::reasonNoteName (48)) == "C2", "Reason labels MIDI 48 as C2");
 
     const int sounding[] = { 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 57, 60, 61 };
-    for (int note : sounding)
+    for (int base : sounding)
     {
+        const int note = base + offset;
         const float peak = hostNotePeak (processor, 1, note);
         expect (peak > 0.01f, std::string ("host note ") + std::to_string (note) + " "
                               + drumminator::reasonNoteName (note) + " sounds a pad");
-        expect (drumminator::pieceIndexForMidi (note) >= 0, "sounding host note maps to a pad");
+        expect (drumminator::pieceIndexForMidi (note, offset) >= 0, "sounding host note maps to a pad");
     }
 
-    expect (hostNotePeak (processor, 1, 36) > 0.01f, "GM kick 36 / Reason C1 sounds");
-    expect (hostNotePeak (processor, 10, 36) > 0.01f, "kick 36 sounds on channel 10");
-    expect (hostNotePeak (processor, 1, 38) > 0.01f, "GM snare 38 / Reason D1 sounds");
-    expect (hostNotePeak (processor, 1, 43) > 0.01f, "floor tom 43 / Reason G1 sounds");
-    expect (hostNotePeak (processor, 1, 51) > 0.01f, "ride 51 / Reason D#2 sounds");
+    expect (hostNotePeak (processor, 1, 48) > 0.01f, "kick sounds on Reason C2");
+    expect (hostNotePeak (processor, 10, 48) > 0.01f, "kick sounds on channel 10");
+    expect (hostNotePeak (processor, 1, 50) > 0.01f, "snare sounds on Reason D2");
+    expect (hostNotePeak (processor, 1, 55) > 0.01f, "floor tom sounds on Reason G2");
+    expect (hostNotePeak (processor, 1, 63) > 0.01f, "ride sounds on Reason D#3");
+    expect (hostNotePeak (processor, 1, 36) < 0.001f, "old C1 kick note stays silent at the Reason default");
 
-    for (int note : { 0, 24, 35, 54, 56, 58, 59, 62, 72 })
+    for (int note : { 0, 24, 36, 47, 66, 68, 70, 71, 74, 84 })
         expect (hostNotePeak (processor, 1, note) < 0.001f,
                 std::string ("unmapped host note ") + std::to_string (note) + " stays silent");
 
     for (auto mode : { SourceMode::Auto, SourceMode::Midi, SourceMode::Pattern })
     {
         processor.setSourceMode (mode);
-        expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds in every source mode");
-        expect (hostNotePeak (processor, 1, 51) > 0.01f, "ride sounds in every source mode");
+        expect (hostNotePeak (processor, 1, 48) > 0.01f, "kick sounds in every source mode");
+        expect (hostNotePeak (processor, 1, 63) > 0.01f, "ride sounds in every source mode");
     }
 
     FakePlayHead head;
@@ -895,17 +902,17 @@ void testHostMidiNotesSoundPads()
     head.provideBpm = true;
     processor.setPlayHead (&head);
     processor.setSourceMode (SourceMode::Auto);
-    expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds while the host is playing");
-    expect (hostNotePeak (processor, 1, 38) > 0.01f, "snare sounds while the host is playing");
+    expect (hostNotePeak (processor, 1, 48) > 0.01f, "kick sounds while the host is playing");
+    expect (hostNotePeak (processor, 1, 50) > 0.01f, "snare sounds while the host is playing");
     processor.setPlayHead (nullptr);
 
     for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
     {
         processor.setKitConfig (static_cast<drumminator::KitConfig> (kit));
         processor.setSourceMode (SourceMode::Midi);
-        expect (hostNotePeak (processor, 1, 36) > 0.01f, "kick sounds for every kit config");
-        expect (hostNotePeak (processor, 1, 38) > 0.01f, "snare sounds for every kit config");
-        expect (hostNotePeak (processor, 1, 43) > 0.01f, "floor tom sounds for every kit config");
+        expect (hostNotePeak (processor, 1, 48) > 0.01f, "kick sounds for every kit config");
+        expect (hostNotePeak (processor, 1, 50) > 0.01f, "snare sounds for every kit config");
+        expect (hostNotePeak (processor, 1, 55) > 0.01f, "floor tom sounds for every kit config");
     }
 
     drumminator::GenerateRequest req;
@@ -915,7 +922,8 @@ void testHostMidiNotesSoundPads()
     req.preset = 0;
     req.bars = 4;
     const auto pattern = drumminator::generatePattern (req);
-    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern);
+    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern,
+                                                     processor.getNoteOffset());
     juce::MidiFile midi;
     auto stream = juce::MemoryInputStream (bytes.data(), bytes.size(), false);
     expect (midi.readFrom (stream), "classic rock export parses for host playback");
@@ -932,14 +940,124 @@ void testHostMidiNotesSoundPads()
             if (! msg.isNoteOn())
                 continue;
             const int note = msg.getNoteNumber();
-            sawKick = sawKick || note == 36;
-            sawSnare = sawSnare || note == 38;
+            sawKick = sawKick || note == 48;
+            sawSnare = sawSnare || note == 50;
             expect (hostNotePeak (processor, msg.getChannel(), note) > 0.01f,
                     std::string ("exported classic rock note ") + std::to_string (note) + " plays back");
         }
     }
-    expect (sawKick, "classic rock export contains kick on GM 36");
-    expect (sawSnare, "classic rock export contains snare on GM 38");
+    expect (sawKick, "classic rock export contains kick on Reason C2");
+    expect (sawSnare, "classic rock export contains snare on Reason D2");
+}
+
+void testExportedClipMatchesInternalPattern()
+{
+    constexpr double sampleRate = 44100.0;
+    constexpr int blockSize = 512;
+    constexpr float bpm = 120.f;
+
+    for (int kit = 0; kit < (int) drumminator::KitConfig::Count; ++kit)
+    {
+        DrumminatorProcessor patternProc;
+        DrumminatorProcessor clipProc;
+        for (auto* proc : { &patternProc, &clipProc })
+        {
+            proc->prepareToPlay (sampleRate, blockSize);
+            proc->setKitConfig (static_cast<drumminator::KitConfig> (kit));
+            proc->setGenre (drumminator::Genre::ClassicRock);
+            proc->setSection (drumminator::Section::Chorus);
+            proc->setPreset (0);
+            proc->setBars (1);
+            proc->setBpm (bpm);
+            proc->fx().masterBypass = true;
+        }
+
+        const auto pattern = patternProc.getPattern();
+        const auto bytes = drumminator::writePatternMidi (pattern, bpm, drumminator::ExportPart::Pattern,
+                                                         patternProc.getNoteOffset());
+        juce::MidiFile midiFile;
+        auto stream = juce::MemoryInputStream (bytes.data(), bytes.size(), false);
+        expect (midiFile.readFrom (stream), "exported clip parses as a standard MIDI file");
+        midiFile.convertTimestampTicksToSeconds();
+
+        struct NoteHit { double seconds = 0.0; int note = 0; int velocity = 0; int channel = 1; };
+        std::vector<NoteHit> hits;
+        if (midiFile.getNumTracks() == 1)
+        {
+            const auto* track = midiFile.getTrack (0);
+            for (int e = 0; e < track->getNumEvents(); ++e)
+            {
+                const auto& msg = track->getEventPointer (e)->message;
+                if (! msg.isNoteOn())
+                    continue;
+                const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber(), patternProc.getNoteOffset());
+                expect (piece >= 0, "exported clip note maps to a pad");
+                bool matchedLane = false;
+                for (const auto& lane : pattern.lanes)
+                    if ((int) lane.piece == piece)
+                        matchedLane = true;
+                expect (matchedLane, "exported clip note belongs to a pattern lane");
+                hits.push_back ({ msg.getTimeStamp(), msg.getNoteNumber(), msg.getVelocity(), msg.getChannel() });
+            }
+        }
+        expect (! hits.empty(), "exported clip contains notes");
+
+        const int steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
+        const double stepsPerSecond = ((double) bpm / 60.0) * ((double) pattern.stepsPerBar / (double) pattern.numerator);
+        const int totalSamples = juce::jmax (blockSize, (int) std::floor ((double) steps / stepsPerSecond * sampleRate) - 8);
+
+        auto render = [&] (DrumminatorProcessor& proc, bool feedClip)
+        {
+            proc.setSourceMode (feedClip ? SourceMode::Midi : SourceMode::Pattern);
+            juce::AudioBuffer<float> rendered (2, totalSamples);
+            rendered.clear();
+            int written = 0;
+            size_t nextHit = 0;
+            double step = 0.0;
+            const double stepsPerSample = stepsPerSecond / sampleRate;
+            while (written < totalSamples)
+            {
+                const int n = juce::jmin (blockSize, totalSamples - written);
+                juce::AudioBuffer<float> block (2, n);
+                juce::MidiBuffer midi;
+                if (feedClip)
+                {
+                    const double blockStart = (double) written / sampleRate;
+                    const double blockEnd = (double) (written + n) / sampleRate;
+                    while (nextHit < hits.size() && hits[nextHit].seconds < blockEnd)
+                    {
+                        if (hits[nextHit].seconds >= blockStart - 1.0e-9)
+                        {
+                            const int offset = juce::jlimit (0, n - 1,
+                                (int) std::llround ((hits[nextHit].seconds - blockStart) * sampleRate));
+                            midi.addEvent (juce::MidiMessage::noteOn (hits[nextHit].channel, hits[nextHit].note,
+                                                                      (juce::uint8) hits[nextHit].velocity),
+                                           offset);
+                        }
+                        ++nextHit;
+                    }
+                }
+                block.clear();
+                proc.renderTestBlock (block, midi, true, step);
+                for (int c = 0; c < 2; ++c)
+                    rendered.copyFrom (c, written, block, c, 0, n);
+                written += n;
+                step += (double) n * stepsPerSample;
+            }
+            return rendered;
+        };
+
+        const auto patternAudio = render (patternProc, false);
+        const auto clipAudio = render (clipProc, true);
+        expect (peakOf (patternAudio) > 0.01f, "internal pattern render is audible");
+        expect (peakOf (clipAudio) > 0.01f, "exported clip render is audible");
+
+        float maxDiff = 0.f;
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < totalSamples; ++i)
+                maxDiff = juce::jmax (maxDiff, std::abs (patternAudio.getSample (c, i) - clipAudio.getSample (c, i)));
+        expect (maxDiff < 0.0001f, "exported clip playback matches the internal pattern");
+    }
 }
 
 } // namespace
@@ -1187,7 +1305,7 @@ int main()
     expect (peakOf (audio) <= drumminator::dbToGain (processor.fx().limiterCeilingDb) + 0.001f, "limiter ceiling");
 
     juce::MidiBuffer incoming;
-    incoming.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 120), 0);
+    incoming.addEvent (juce::MidiMessage::noteOn (10, 48, (juce::uint8) 120), 0);
     juce::AudioBuffer<float> midiAudio (2, 512);
     processor.renderTestBlock (midiAudio, incoming, true, 0.0);
     expect (processor.getMidiInActive(), "incoming MIDI takes priority");
@@ -1226,18 +1344,19 @@ int main()
     chain.process (fxBuf, eqParams);
     expect (finiteBuffer (fxBuf), "FX chain finite");
 
-    auto midiBytes = drumminator::writePatternMidi (processor.getPattern(), 148.f, drumminator::ExportPart::Pattern);
+    auto midiBytes = drumminator::writePatternMidi (processor.getPattern(), 148.f, drumminator::ExportPart::Pattern,
+                                                   processor.getNoteOffset());
     expect (midiBytes.size() > 20 && midiBytes[0] == 'M' && midiBytes[1] == 'T', "MIDI export writes SMF");
 
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
         const auto piece = static_cast<drumminator::Piece> (i);
-        const int note = drumminator::midiNoteForPiece (piece);
-        expect (drumminator::pieceIndexForMidi (note) == i,
+        const int note = drumminator::midiNoteForPiece (piece, processor.getNoteOffset());
+        expect (drumminator::pieceIndexForMidi (note, processor.getNoteOffset()) == i,
                 std::string (drumminator::pieceInfo (piece).name) + " MIDI note round-trips");
     }
-    expect (std::string (drumminator::reasonNoteName (36)) == "C1", "Reason kick name is C1");
-    expect (std::string (drumminator::reasonNoteName (38)) == "D1", "Reason snare name is D1");
+    expect (std::string (drumminator::reasonNoteName (48)) == "C2", "Reason default kick name is C2");
+    expect (std::string (drumminator::reasonNoteName (50)) == "D2", "Reason default snare name is D2");
     expect (std::string (drumminator::reasonNoteName (60)) == "C3", "Reason middle C is C3");
 
     int exportedPatterns = 0;
@@ -1257,7 +1376,8 @@ int main()
                     req.bars = req.genre == drumminator::Genre::Solo ? 8 : 4;
                     req.turnaround = drumminator::Turnaround::Off;
                     const auto pattern = drumminator::generatePattern (req);
-                    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern);
+                    const auto bytes = drumminator::writePatternMidi (pattern, 120.f, drumminator::ExportPart::Pattern,
+                                                                     drumminator::kReasonNoteOffset);
                     juce::MidiFile midi;
                     auto stream = juce::MemoryInputStream (bytes.data(), bytes.size(), false);
                     expect (midi.readFrom (stream), "exported MIDI parses");
@@ -1276,7 +1396,7 @@ int main()
                             if (! msg.isNoteOn())
                                 continue;
                             expect (msg.getChannel() == 1, "exported notes use Reason channel 1");
-                            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber());
+                            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber(), drumminator::kReasonNoteOffset);
                             expect (piece >= 0, "exported note maps to a Drumminator pad");
                             const int step = (int) std::llround (msg.getTimeStamp() / (double) ticksPerStep);
                             exported.push_back ({ piece, step });
@@ -1297,8 +1417,9 @@ int main()
                     int expectedHits = 0;
                     for (const auto& lane : pattern.lanes)
                     {
-                        const int note = drumminator::midiNoteForPiece (lane.piece);
-                        expect (drumminator::pieceIndexForMidi (note) == (int) lane.piece, "lane pad has a stable MIDI note");
+                        const int note = drumminator::midiNoteForPiece (lane.piece, drumminator::kReasonNoteOffset);
+                        expect (drumminator::pieceIndexForMidi (note, drumminator::kReasonNoteOffset) == (int) lane.piece,
+                                "lane pad has a stable MIDI note");
                         for (const auto& hit : lane.hits)
                         {
                             ++expectedHits;
@@ -1323,6 +1444,7 @@ int main()
     expect (processor.visiblePieces().size() == 20, "maximalist shows 20 pieces");
 
     testHostMidiNotesSoundPads();
+    testExportedClipMatchesInternalPattern();
     testStandalonePatternPlayback();
     testHostStoppedInternalPlayAndMidiPriority();
     testMasterMuteParameterAndSilence();

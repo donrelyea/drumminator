@@ -168,7 +168,16 @@ void DrumminatorEditor::buildControls()
     fillBox.onChange = [this] { processor.setFillChoice (fillBox.getSelectedId()); };
     fillStyleBox.onChange = [this] { processor.setFillStyle (static_cast<drumminator::FillStyle> (fillStyleBox.getSelectedId() - 1)); };
 
-    add (genreBox); add (sectionBox); add (presetBox); add (kitBox); add (barsBox); add (turnaroundBox); add (fillBox); add (fillStyleBox);
+    octaveBox.setComponentID ("octaveBox");
+    octaveBox.addItem ("Kick C1", 1);
+    octaveBox.addItem ("Kick C2", 2);
+    octaveBox.addItem ("Kick C3", 3);
+    octaveBox.onChange = [this]
+    {
+        const int id = octaveBox.getSelectedId();
+        processor.setNoteOffset (id == 1 ? 0 : id == 3 ? 24 : drumminator::kReasonNoteOffset);
+    };
+    add (genreBox); add (sectionBox); add (presetBox); add (kitBox); add (barsBox); add (turnaroundBox); add (fillBox); add (fillStyleBox); add (octaveBox);
 
     auto makeDrag = [this] (const juce::String& label, drumminator::ExportPart part)
     {
@@ -216,6 +225,8 @@ void DrumminatorEditor::refresh()
     turnaroundBox.setSelectedId (static_cast<int> (processor.getTurnaround()) + 1, juce::dontSendNotification);
     fillBox.setSelectedId (processor.getFillChoice(), juce::dontSendNotification);
     fillStyleBox.setSelectedId (static_cast<int> (processor.getFillStyle()) + 1, juce::dontSendNotification);
+    const int offset = processor.getNoteOffset();
+    octaveBox.setSelectedId (offset <= 0 ? 1 : offset >= 24 ? 3 : 2, juce::dontSendNotification);
     bpmSlider.setValue (processor.getBpm(), juce::dontSendNotification);
     playButton.setToggleState (processor.getPlaying(), juce::dontSendNotification);
     muteButton.setToggleState (processor.getMasterMute(), juce::dontSendNotification);
@@ -231,7 +242,8 @@ void DrumminatorEditor::refresh()
     sourceLabel.setText (midiIn ? "MIDI IN" : "PATTERN", juce::dontSendNotification);
     sourceLabel.setColour (juce::Label::textColourId, midiIn ? drumminator::theme::amber()
                                                              : drumminator::theme::textDim());
-    status.setText ("Live kit  |  GM map  |  Reason drag-and-drop  |  Drum samples provided by DrumGizmo.org",
+    status.setText ("Live kit  |  Reason " + juce::String (drumminator::reasonNoteName (drumminator::midiNoteForPiece (drumminator::Piece::Kick, processor.getNoteOffset())))
+                        + " kick  |  drag MIDI matches these pad notes  |  Drum samples provided by DrumGizmo.org",
                     juce::dontSendNotification);
     if (grid) grid->refresh();
     if (pads) pads->refresh();
@@ -292,7 +304,8 @@ void DrumminatorEditor::resized()
     barsBox.setBounds (tools.removeFromLeft (70).reduced (2, 0));
     turnaroundBox.setBounds (tools.removeFromLeft (104).reduced (2, 0));
     fillBox.setBounds (tools.removeFromLeft (92).reduced (2, 0));
-    fillStyleBox.setBounds (tools.removeFromLeft (128).reduced (2, 0));
+    fillStyleBox.setBounds (tools.removeFromLeft (118).reduced (2, 0));
+    octaveBox.setBounds (tools.removeFromLeft (92).reduced (2, 0));
     tools.removeFromLeft (4);
     dragPattern->setBounds (tools.removeFromLeft (96).reduced (2, 0));
     dragLoop->setBounds (tools.removeFromLeft (86).reduced (2, 0));

@@ -173,7 +173,7 @@ void DrumminatorProcessor::triggerPatternRange (double startStep, double endStep
             sampler.trigger (piece, hit.velocity, lane.piece == drumminator::Piece::HiHat && hit.velocity > 100);
             const int sampleOffset = juce::jlimit (0, juce::jmax (0, numSamples - 1),
                                                    (int) std::llround ((hs - a) * samplesPerStep));
-            midiOut.addEvent (juce::MidiMessage::noteOn (10, drumminator::midiNoteForPiece (lane.piece),
+            midiOut.addEvent (juce::MidiMessage::noteOn (10, drumminator::midiNoteForPiece (lane.piece, noteOffset),
                                                          (juce::uint8) hit.velocity),
                               sampleOffset);
         }
@@ -238,12 +238,12 @@ void DrumminatorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         if (msg.isNoteOn())
         {
             incoming = true;
-            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber());
+            const int piece = drumminator::pieceIndexForMidi (msg.getNoteNumber(), noteOffset);
             if (piece >= 0 && ! masterMuted)
             {
                 const auto& ch = channel (piece);
                 if (! ch.mute && (! anySolo() || ch.solo))
-                    sampler.trigger (piece, msg.getVelocity(), msg.getNoteNumber() == 46);
+                    sampler.trigger (piece, msg.getVelocity(), msg.getNoteNumber() == 46 + noteOffset);
             }
         }
         else if (msg.isNoteOff())
@@ -561,6 +561,15 @@ void DrumminatorProcessor::setSourceMode (SourceMode mode)
     sendChangeMessage();
 }
 
+void DrumminatorProcessor::setNoteOffset (int semitones)
+{
+    const int next = juce::jlimit (-24, 24, semitones);
+    if (noteOffset == next)
+        return;
+    noteOffset = next;
+    sendChangeMessage();
+}
+
 void DrumminatorProcessor::setUiFocusMode (UiFocusMode mode)
 {
     if (uiFocusMode == mode)
@@ -715,7 +724,7 @@ juce::File DrumminatorProcessor::writeTempMidiFile (drumminator::ExportPart part
         if (auto pos = head->getPosition())
             if (auto hostBpm = pos->getBpm())
                 exportBpm = (float) *hostBpm;
-    drumminator::writePatternMidiFile (pattern, exportBpm, part, file);
+    drumminator::writePatternMidiFile (pattern, exportBpm, part, file, noteOffset);
     return file;
 }
 
@@ -745,6 +754,7 @@ void DrumminatorProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("masterBypass", fxState.masterBypass, nullptr);
     state.setProperty ("masterMute", getMasterMute(), nullptr);
     state.setProperty ("sourceMode", (int) getSourceMode(), nullptr);
+    state.setProperty ("noteOffset", noteOffset, nullptr);
     for (int i = 0; i < drumminator::kPieceCount; ++i)
     {
         juce::ValueTree ch ("Channel");
@@ -782,6 +792,7 @@ void DrumminatorProcessor::setStateInformation (const void* data, int sizeInByte
     fxState.masterBypass = (bool) tree.getProperty ("masterBypass", false);
     setMasterMute ((bool) tree.getProperty ("masterMute", false));
     setSourceMode (static_cast<SourceMode> (juce::jlimit (0, 2, (int) tree.getProperty ("sourceMode", 0))));
+    setNoteOffset ((int) tree.getProperty ("noteOffset", drumminator::kReasonNoteOffset));
     applyDefaultPans();
     for (int i = 0; i < tree.getNumChildren(); ++i)
     {

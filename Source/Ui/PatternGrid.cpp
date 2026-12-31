@@ -77,8 +77,8 @@ PatternGrid::Layout PatternGrid::computeLayout() const
     layout.velocity = area.removeFromBottom (juce::jlimit (22, 36, area.getHeight() / 6));
     area.removeFromBottom (6);
     layout.barLabels = area.removeFromTop (14);
-    layout.labels = area.removeFromLeft (62);
-    layout.barLabels.removeFromLeft (62);
+    layout.labels = area.removeFromLeft (78);
+    layout.barLabels.removeFromLeft (78);
     layout.grid = area;
     layout.lanes = juce::jmax (1, (int) pattern.lanes.size());
     layout.steps = juce::jmax (1, pattern.bars * pattern.stepsPerBar);
@@ -157,11 +157,12 @@ void PatternGrid::paint (juce::Graphics& g)
         g.setColour (i % 2 == 0 ? drumminator::theme::laneFill() : drumminator::theme::laneAlt());
         g.fillRect (laneR);
 
-        const auto& info = drumminator::pieceInfo (pattern.lanes[static_cast<size_t> (i)].piece);
+        const auto piece = pattern.lanes[static_cast<size_t> (i)].piece;
+        const auto& info = drumminator::pieceInfo (piece);
         g.setColour (drumminator::theme::textDim());
         g.setFont (juce::Font (juce::FontOptions (10.5f, juce::Font::bold)));
-        g.drawText (info.shortName,
-                    layout.labels.getX(), (int) laneR.getY(), layout.labels.getWidth() - 6, (int) layout.laneH,
+        g.drawText (juce::String (info.shortName) + " " + drumminator::padNoteLabel (piece, processor.getNoteOffset()),
+                    layout.labels.getX(), (int) laneR.getY(), layout.labels.getWidth() - 4, (int) layout.laneH,
                     juce::Justification::centredRight);
     }
 
